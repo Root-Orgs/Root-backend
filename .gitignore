@@ -1,0 +1,7 @@
+/target
+**/target/
+.env
+.env.local
+.stellar/
+*.wasm
+Cargo.lock.bak
