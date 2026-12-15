@@ -5,11 +5,15 @@
 //! vault — either for a specific customer (the payment went to their `W...`
 //! address) or for the vault itself.
 
+pub mod client;
 pub mod event;
+pub mod rpc;
 
 use root_mux::{attribute, Attribution};
 
 pub use event::{ParseError, TransferEvent};
+pub use client::{ClientError, DrainOutcome, SorobanRpc};
+pub use rpc::{cursor_ledger, EventPage, PollError, Poller, Progress};
 pub use root_mux::{DepositAddress, MuxError, VaultAddress};
 
 /// A transfer that belongs to a vault we are watching.
