@@ -76,6 +76,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "root-ingest"
+version = "0.1.0"
+dependencies = [
+ "root-mux",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "root-mux"
 version = "0.1.0"
 dependencies = [

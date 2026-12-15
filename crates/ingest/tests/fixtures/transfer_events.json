@@ -1,0 +1,215 @@
+[
+  {
+    "type": "contract",
+    "ledger": 6269343,
+    "ledgerClosedAt": "2026-12-15T21:32:48Z",
+    "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "id": "0026926623152455680-0000000000",
+    "operationIndex": 0,
+    "transactionIndex": 12,
+    "txHash": "8edf3304c329aaf5dfce2dfd3280eecde4cda8fbaca2e4954e5316882a9eb54b",
+    "topicJson": [
+      {
+        "symbol": "transfer"
+      },
+      {
+        "address": "GDOEJM2XBNEHHT4MYKTVNUVWXMS2NFBSPB2AVIE5LOF4CHNLG2WGOUNG"
+      },
+      {
+        "address": "CA6EUBUDBJHXTMTJCPE7GDXBOAJTPRENYCMRR4KI5IUNLH2Z3VGLMYZZ"
+      },
+      {
+        "string": "native"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "amount"
+          },
+          "val": {
+            "i128": "25000000"
+          }
+        },
+        {
+          "key": {
+            "symbol": "to_muxed_id"
+          },
+          "val": {
+            "u64": "1001"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "type": "contract",
+    "ledger": 6269348,
+    "ledgerClosedAt": "2026-12-15T21:33:13Z",
+    "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "id": "0026926644627283968-0000000000",
+    "operationIndex": 0,
+    "transactionIndex": 10,
+    "txHash": "51ceee052e4b1416f175fef8438526264697e5ad48843bb35b15cdf5fb874c65",
+    "topicJson": [
+      {
+        "symbol": "transfer"
+      },
+      {
+        "address": "GDOEJM2XBNEHHT4MYKTVNUVWXMS2NFBSPB2AVIE5LOF4CHNLG2WGOUNG"
+      },
+      {
+        "address": "CA6EUBUDBJHXTMTJCPE7GDXBOAJTPRENYCMRR4KI5IUNLH2Z3VGLMYZZ"
+      },
+      {
+        "string": "native"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "amount"
+          },
+          "val": {
+            "i128": "13000000"
+          }
+        },
+        {
+          "key": {
+            "symbol": "to_muxed_id"
+          },
+          "val": {
+            "u64": "1002"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "type": "contract",
+    "ledger": 6269350,
+    "ledgerClosedAt": "2026-12-15T21:33:23Z",
+    "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "id": "0026926653217275904-0000000000",
+    "operationIndex": 0,
+    "transactionIndex": 24,
+    "txHash": "24b0d1ead640252ae2447f0847470d16d59867afbf6622f43cab0957f0e3e874",
+    "topicJson": [
+      {
+        "symbol": "transfer"
+      },
+      {
+        "address": "GDOEJM2XBNEHHT4MYKTVNUVWXMS2NFBSPB2AVIE5LOF4CHNLG2WGOUNG"
+      },
+      {
+        "address": "CA6EUBUDBJHXTMTJCPE7GDXBOAJTPRENYCMRR4KI5IUNLH2Z3VGLMYZZ"
+      },
+      {
+        "string": "native"
+      }
+    ],
+    "valueJson": {
+      "map": [
+        {
+          "key": {
+            "symbol": "amount"
+          },
+          "val": {
+            "i128": "7000000"
+          }
+        },
+        {
+          "key": {
+            "symbol": "to_muxed_id"
+          },
+          "val": {
+            "u64": "7777"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "type": "contract",
+    "ledger": 6269343,
+    "ledgerClosedAt": "2026-12-15T21:32:48Z",
+    "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "id": "0026926623152418816-0000000000",
+    "operationIndex": 0,
+    "transactionIndex": 3,
+    "txHash": "8a4e105c24f9a8f88c463871a31142d37c5e7cc4879c4bef879dc844b97ffced",
+    "topicJson": [
+      {
+        "symbol": "transfer"
+      },
+      {
+        "address": "GAIH3ULLFQ4DGSECF2AR555KZ4KNDGEKN4AFI4SU2M7B43MGK3QJZNSR"
+      },
+      {
+        "address": "GAPFFDR7EOMZBIUOQYQLURO4BR4CKWT7ZDBCN7KC7RWMP3GQV6XSYY5R"
+      },
+      {
+        "string": "native"
+      }
+    ],
+    "valueJson": {
+      "i128": "100000000000"
+    }
+  },
+  {
+    "type": "contract",
+    "ledger": 6269343,
+    "ledgerClosedAt": "2026-12-15T21:32:48Z",
+    "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "id": "0026926623152422912-0000000002",
+    "operationIndex": 0,
+    "transactionIndex": 4,
+    "txHash": "1f7d04e50ee5cb8c02aff0aa837d5d1483bfb6287a4cc72e54d488640cec1250",
+    "topicJson": [
+      {
+        "symbol": "transfer"
+      },
+      {
+        "address": "GACVXELMTE6JXAQCMR4OJOYBZFD6VUDLV4YZGUR2ONN77EGZVY4YCLY5"
+      },
+      {
+        "address": "GACVXELMTE6JXAQCMR4OJOYBZFD6VUDLV4YZGUR2ONN77EGZVY4YCLY5"
+      },
+      {
+        "string": "native"
+      }
+    ],
+    "valueJson": {
+      "i128": "3689148"
+    }
+  },
+  {
+    "type": "contract",
+    "ledger": 6269343,
+    "ledgerClosedAt": "2026-12-15T21:32:48Z",
+    "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "id": "0026926623152435200-0000000001",
+    "operationIndex": 0,
+    "transactionIndex": 7,
+    "txHash": "734ff075c5bf36c07a608f5966f5beefcf3d9e67a02c67ceb2152e9ecd923032",
+    "topicJson": [
+      {
+        "symbol": "transfer"
+      },
+      {
+        "address": "CDR4WRWLHN2KNAEWT4ZFOL42WDQAHF3N7TLYB7QA5IORUS7XP4UJGTHS"
+      },
+      {
+        "address": "GDGAAJ6324CJNIWZUNAWGRA7V7F7FZV4J2V6IJDUQBQYT4WM6YTZOD7C"
+      },
+      {
+        "string": "native"
+      }
+    ],
+    "valueJson": {
+      "i128": "10000000"
+    }
+  }
+]

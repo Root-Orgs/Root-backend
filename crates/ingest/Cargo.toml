@@ -1,0 +1,16 @@
+[package]
+name = "root-ingest"
+description = "Deposit detection: poll Soroban RPC for SAC transfer events and attribute them to customers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+root-mux = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
