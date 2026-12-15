@@ -1,0 +1,12 @@
+[package]
+name = "root-mux"
+description = "CAP-84 muxed contract deposit addresses: derive, decode, attribute."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+stellar-strkey = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
