@@ -1,0 +1,20 @@
+[package]
+name = "root-store"
+description = "Postgres persistence for merchants, vaults, customers and deposits."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+root-mux = { workspace = true }
+root-ingest = { workspace = true }
+sqlx = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+stellar-strkey = { workspace = true }

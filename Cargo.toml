@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mux", "crates/ingest"]
+members = ["crates/mux", "crates/ingest", "crates/store"]
 exclude = ["contracts"]
 
 [workspace.package]
@@ -44,6 +44,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # --- internal ---
 root-mux = { path = "crates/mux" }
 root-ingest = { path = "crates/ingest" }
+root-store = { path = "crates/store" }
 
 [profile.release]
 lto = "thin"

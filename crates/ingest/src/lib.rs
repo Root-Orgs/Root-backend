@@ -23,6 +23,9 @@ pub struct Credit {
     /// `None` when the vault address itself was paid directly.
     pub customer_id: Option<u64>,
     pub amount: i128,
+    /// Token contract that emitted the transfer (the SAC).
+    pub token: String,
+    /// SEP-0011 asset name, e.g. `native`.
     pub asset: String,
     pub from: String,
     pub tx_hash: String,
@@ -89,6 +92,7 @@ impl VaultScanner {
         Some(Credit {
             customer_id,
             amount: event.amount,
+            token: event.token.clone(),
             asset: event.asset.clone(),
             from: event.from.clone(),
             tx_hash: event.tx_hash.clone(),
