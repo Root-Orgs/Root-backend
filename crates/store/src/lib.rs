@@ -35,6 +35,19 @@ pub enum StoreError {
     AllocatorExhausted(Uuid),
 }
 
+impl StoreError {
+    /// True when the database refused a duplicate on a unique index.
+    ///
+    /// Lets callers answer "that email is taken" with a 409 without needing
+    /// to know sqlx or Postgres error codes.
+    pub fn is_unique_violation(&self) -> bool {
+        matches!(
+            self,
+            Self::Db(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505")
+        )
+    }
+}
+
 type Result<T> = std::result::Result<T, StoreError>;
 
 #[derive(Clone, Debug)]
@@ -153,6 +166,26 @@ impl Store {
              from vaults where id = $1",
         )
         .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.as_ref().map(Vault::from_row).transpose()
+    }
+
+    /// Fetch a vault *only* if this merchant owns it.
+    ///
+    /// Every authenticated route resolves vaults through here. Looking a
+    /// vault up by id alone and checking ownership afterwards is how one
+    /// merchant ends up reading another's deposit history: the check is easy
+    /// to forget on the fifth handler. Scoping the query makes forgetting it
+    /// impossible.
+    pub async fn vault_owned_by(&self, id: Uuid, merchant_id: Uuid) -> Result<Option<Vault>> {
+        let row = sqlx::query(
+            "select id, merchant_id, contract_address, network, label, start_ledger, created_at
+             from vaults where id = $1 and merchant_id = $2",
+        )
+        .bind(id)
+        .bind(merchant_id)
         .fetch_optional(&self.pool)
         .await?;
 

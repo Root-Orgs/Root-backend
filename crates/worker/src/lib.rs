@@ -70,6 +70,7 @@ pub struct Worker {
     tokens: Vec<String>,
     poll_interval: Duration,
     max_pages: usize,
+    concurrency: usize,
 }
 
 impl Worker {
@@ -79,7 +80,10 @@ impl Worker {
             rpc,
             tokens,
             poll_interval: Duration::from_secs(5),
-            max_pages: 50,
+            // Bounded work per vault per tick, so a vault with a long
+            // backlog yields the loop instead of monopolising it.
+            max_pages: 20,
+            concurrency: 8,
         }
     }
 
@@ -90,6 +94,12 @@ impl Worker {
 
     pub fn with_max_pages(mut self, pages: usize) -> Self {
         self.max_pages = pages.max(1);
+        self
+    }
+
+    /// How many vaults to sync at once.
+    pub fn with_concurrency(mut self, concurrency: usize) -> Self {
+        self.concurrency = concurrency.max(1);
         self
     }
 
@@ -157,18 +167,37 @@ impl Worker {
 
     /// One pass over every vault.
     ///
-    /// A single failing vault must not stop the others: its error is logged
-    /// and the pass continues, so one bad contract address cannot halt
-    /// ingestion for every other merchant.
+    /// Vaults are synced **concurrently**, with bounded parallelism. Doing
+    /// this sequentially starves every vault behind a lagging one: a single
+    /// merchant registering a vault thousands of ledgers in the past would
+    /// consume the whole tick draining history, and newly registered vaults
+    /// at the back of the queue would never be reached at all. Syncing is
+    /// almost entirely waiting on RPC, so overlapping it costs nothing.
+    ///
+    /// A single failing vault is logged and skipped, so one bad contract
+    /// address cannot halt ingestion for everyone else.
     pub async fn tick(&self) -> Result<TickReport, WorkerError> {
         let vaults = self.store.all_vaults().await?;
+        let mut pending = tokio::task::JoinSet::new();
         let mut report = TickReport::default();
 
-        for vault in &vaults {
-            match self.sync_vault(vault).await {
-                Ok(sync) => report.vaults.push(sync),
-                Err(err) => {
-                    tracing::error!(vault_id = %vault.id, %err, "vault sync failed");
+        for chunk in vaults.chunks(self.concurrency.max(1)) {
+            for vault in chunk {
+                let worker = self.clone();
+                let vault = vault.clone();
+                pending.spawn(async move {
+                    let id = vault.id;
+                    (id, worker.sync_vault(&vault).await)
+                });
+            }
+
+            while let Some(joined) = pending.join_next().await {
+                match joined {
+                    Ok((_, Ok(sync))) => report.vaults.push(sync),
+                    Ok((vault_id, Err(err))) => {
+                        tracing::error!(%vault_id, %err, "vault sync failed");
+                    }
+                    Err(err) => tracing::error!(%err, "vault sync task panicked"),
                 }
             }
         }

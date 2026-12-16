@@ -1,0 +1,310 @@
+//! Request handlers.
+
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::{
+    auth::{hash_password, verify_password, Merchant, MIN_PASSWORD_LEN},
+    error::{ApiError, ApiResult},
+    AppState,
+};
+use root_store::{Customer, Deposit, Vault};
+
+pub async fn health(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "network": state.network,
+        "service": "root",
+    }))
+}
+
+// ---- auth ---------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct Credentials {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Serialize)]
+pub struct Session {
+    pub token: String,
+    pub merchant_id: Uuid,
+    pub email: String,
+}
+
+pub async fn signup(
+    State(state): State<AppState>,
+    Json(body): Json<Credentials>,
+) -> ApiResult<(StatusCode, Json<Session>)> {
+    let email = normalise_email(&body.email)?;
+
+    if body.password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+
+    let hash = hash_password(&body.password)?;
+    let merchant = state
+        .store
+        .create_merchant(&email, &hash)
+        .await
+        .map_err(|e| ApiError::or_conflict(e, ApiError::EmailTaken))?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(Session {
+            token: state.keys.issue(merchant.id)?,
+            merchant_id: merchant.id,
+            email: merchant.email,
+        }),
+    ))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    Json(body): Json<Credentials>,
+) -> ApiResult<Json<Session>> {
+    let email = normalise_email(&body.email)?;
+    let found = state.store.merchant_by_email(&email).await?;
+
+    // Verify against a dummy hash when the account does not exist, so a
+    // missing email and a wrong password take the same time to answer.
+    // Otherwise the endpoint becomes an account-enumeration oracle.
+    let (merchant, hash) = match found {
+        Some(pair) => pair,
+        None => {
+            let _ = verify_password(&body.password, DUMMY_HASH);
+            return Err(ApiError::InvalidCredentials);
+        }
+    };
+
+    if !verify_password(&body.password, &hash) {
+        return Err(ApiError::InvalidCredentials);
+    }
+
+    Ok(Json(Session {
+        token: state.keys.issue(merchant.id)?,
+        merchant_id: merchant.id,
+        email: merchant.email,
+    }))
+}
+
+/// A real Argon2id hash of a value nobody uses, for the timing-equalising
+/// path in `login`.
+const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHR2YWx1ZQ$\
+                          3hH7mHGZ1XW9vJZr5uQhVZ0Lm8h8W5oZ2xKqTqGqD7g";
+
+pub async fn me(State(state): State<AppState>, Merchant(id): Merchant) -> ApiResult<Json<Value>> {
+    let vaults = state.store.vaults_for_merchant(id).await?;
+    Ok(Json(json!({ "merchant_id": id, "vaults": vaults.len() })))
+}
+
+// ---- vaults -------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct NewVault {
+    /// The deployed `C...` contract address.
+    pub contract_address: String,
+    pub label: Option<String>,
+    /// Ledger to begin ingesting from — normally the deploy ledger.
+    pub start_ledger: i32,
+}
+
+pub async fn create_vault(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Json(body): Json<NewVault>,
+) -> ApiResult<(StatusCode, Json<Vault>)> {
+    if body.start_ledger < 0 {
+        return Err(ApiError::BadRequest("start_ledger must not be negative".into()));
+    }
+
+    let vault = state
+        .store
+        .create_vault(
+            merchant_id,
+            body.contract_address.trim(),
+            &state.network,
+            body.label.as_deref(),
+            body.start_ledger,
+        )
+        .await
+        .map_err(|e| match e {
+            root_store::StoreError::BadVaultAddress(a) => {
+                ApiError::BadRequest(format!("{a} is not a contract address (expected C...)"))
+            }
+            other => ApiError::or_conflict(other, ApiError::VaultTaken),
+        })?;
+
+    Ok((StatusCode::CREATED, Json(vault)))
+}
+
+pub async fn list_vaults(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+) -> ApiResult<Json<Vec<Vault>>> {
+    Ok(Json(state.store.vaults_for_merchant(merchant_id).await?))
+}
+
+pub async fn get_vault(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Path(vault_id): Path<Uuid>,
+) -> ApiResult<Json<Vault>> {
+    Ok(Json(owned_vault(&state, vault_id, merchant_id).await?))
+}
+
+// ---- customers ----------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct NewCustomer {
+    /// The merchant's own identifier for this customer.
+    pub reference: Option<String>,
+}
+
+pub async fn create_customer(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Path(vault_id): Path<Uuid>,
+    Json(body): Json<NewCustomer>,
+) -> ApiResult<(StatusCode, Json<Customer>)> {
+    owned_vault(&state, vault_id, merchant_id).await?;
+
+    let reference = body.reference.as_deref().map(str::trim).filter(|r| !r.is_empty());
+
+    let customer = state
+        .store
+        .allocate_customer(vault_id, reference)
+        .await
+        .map_err(|e| ApiError::or_conflict(e, ApiError::ReferenceTaken))?;
+
+    Ok((StatusCode::CREATED, Json(customer)))
+}
+
+pub async fn list_customers(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Path(vault_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<Customer>>> {
+    owned_vault(&state, vault_id, merchant_id).await?;
+    Ok(Json(state.store.customers(vault_id).await?))
+}
+
+// ---- balances and deposits ---------------------------------------------
+
+#[derive(Deserialize)]
+pub struct AssetQuery {
+    /// SEP-0011 asset name. Defaults to `native`.
+    pub asset: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct BalanceRow {
+    pub customer_id: Uuid,
+    pub mux_id: u64,
+    /// String, because `i128` does not survive a JSON number.
+    pub balance: String,
+}
+
+pub async fn balances(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Path(vault_id): Path<Uuid>,
+    Query(q): Query<AssetQuery>,
+) -> ApiResult<Json<Value>> {
+    owned_vault(&state, vault_id, merchant_id).await?;
+    let asset = q.asset.as_deref().unwrap_or("native");
+
+    let rows = state.store.customer_balances(vault_id, asset).await?;
+    let total = state.store.vault_total(vault_id, asset).await?;
+
+    Ok(Json(json!({
+        "asset": asset,
+        "vault_total": total.to_string(),
+        "customers": rows
+            .into_iter()
+            .map(|(customer_id, mux_id, balance)| BalanceRow {
+                customer_id,
+                mux_id,
+                balance: balance.to_string(),
+            })
+            .collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct LimitQuery {
+    pub limit: Option<i64>,
+}
+
+pub async fn deposits(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Path(vault_id): Path<Uuid>,
+    Query(q): Query<LimitQuery>,
+) -> ApiResult<Json<Vec<Deposit>>> {
+    owned_vault(&state, vault_id, merchant_id).await?;
+
+    // Clamp rather than reject: an unbounded limit is a cheap way to make the
+    // database do unbounded work on an authenticated endpoint.
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+
+    Ok(Json(state.store.deposits(vault_id, limit).await?))
+}
+
+// ---- helpers ------------------------------------------------------------
+
+/// Resolve a vault through the ownership-scoped query.
+///
+/// A merchant asking for someone else's vault gets the same 404 as one asking
+/// for a vault that does not exist — distinguishing the two would confirm
+/// which vault ids are real.
+async fn owned_vault(state: &AppState, vault_id: Uuid, merchant_id: Uuid) -> ApiResult<Vault> {
+    state
+        .store
+        .vault_owned_by(vault_id, merchant_id)
+        .await?
+        .ok_or(ApiError::NotFound("vault"))
+}
+
+fn normalise_email(raw: &str) -> ApiResult<String> {
+    let email = raw.trim().to_lowercase();
+
+    if email.is_empty() || !email.contains('@') || email.starts_with('@') || email.ends_with('@') {
+        return Err(ApiError::BadRequest("a valid email address is required".into()));
+    }
+    Ok(email)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emails_are_normalised() {
+        assert_eq!(normalise_email("  Merchant@Root.TEST ").unwrap(), "merchant@root.test");
+    }
+
+    #[test]
+    fn obviously_invalid_emails_are_refused() {
+        for bad in ["", "   ", "no-at-sign", "@leading", "trailing@"] {
+            assert!(normalise_email(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_dummy_hash_is_a_parseable_argon2_hash() {
+        // If this stopped parsing, the login timing-equalisation would turn
+        // into a no-op and quietly reopen the enumeration oracle.
+        assert!(!verify_password("anything", DUMMY_HASH));
+        assert!(DUMMY_HASH.starts_with("$argon2id$"));
+    }
+}

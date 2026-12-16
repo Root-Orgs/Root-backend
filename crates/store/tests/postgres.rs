@@ -19,6 +19,16 @@ async fn store() -> Store {
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set for these tests");
     let store = Store::connect(&url).await.expect("connect");
     store.migrate().await.expect("migrate");
+
+    // Clear anything a previous run left behind. Cleaning up at the *start*
+    // rather than the end survives a panicking test, and orphaned vaults are
+    // not inert: the ingest worker will keep trying to sync every one of
+    // them, which is how a dev database quietly turns into a backlog.
+    sqlx::query("delete from merchants where email like '%@root.test'")
+        .execute(store.pool())
+        .await
+        .expect("cleanup");
+
     store
 }
 

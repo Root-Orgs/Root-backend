@@ -1,0 +1,22 @@
+[package]
+name = "root-server"
+description = "Runs the Root API and the deposit ingest worker as one service."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "root-server"
+path = "src/main.rs"
+
+[dependencies]
+root-api = { workspace = true }
+root-ingest = { workspace = true }
+root-store = { workspace = true }
+root-worker = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+anyhow = { workspace = true }

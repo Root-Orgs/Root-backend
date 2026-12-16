@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mux", "crates/ingest", "crates/store", "crates/worker"]
+members = ["crates/mux", "crates/ingest", "crates/store", "crates/worker", "crates/api", "bin/server"]
 exclude = ["contracts"]
 
 [workspace.package]
@@ -16,7 +16,7 @@ stellar-strkey = "1.0.1"
 # --- async runtime / web ---
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
-tower-http = { version = "0.6", features = ["trace", "cors", "limit"] }
+tower-http = { version = "0.6", features = ["trace", "cors", "limit", "timeout"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # --- persistence ---
@@ -46,6 +46,7 @@ root-mux = { path = "crates/mux" }
 root-ingest = { path = "crates/ingest" }
 root-store = { path = "crates/store" }
 root-worker = { path = "crates/worker" }
+root-api = { path = "crates/api" }
 
 [profile.release]
 lto = "thin"
