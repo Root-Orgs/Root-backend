@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use root_api::{dev_cors, router, AppState, Keys};
 use root_ingest::SorobanRpc;
 use root_store::Store;
-use root_worker::Worker;
+use root_worker::{Dispatcher, Worker};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// Refuse to boot with a signing secret an attacker could guess. A weak
@@ -85,12 +85,15 @@ async fn main() -> Result<()> {
         network: config.network.clone(),
     };
 
+    let store_for_dispatch = store.clone();
     let worker = Worker::new(
         store,
         SorobanRpc::new(&config.rpc_url),
         config.tokens.clone(),
     )
     .with_poll_interval(config.poll_interval);
+
+    let dispatcher = Dispatcher::new(store_for_dispatch);
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await
@@ -110,8 +113,11 @@ async fn main() -> Result<()> {
     let api = axum::serve(listener, router(state, dev_cors()))
         .with_graceful_shutdown(shutdown_signal());
     let ingest = worker.run(shutdown_signal());
+    // Dispatch runs alongside ingest rather than inside it: a slow merchant
+    // endpoint must never stall deposit detection.
+    let dispatch = dispatcher.run(shutdown_signal());
 
-    let (api_result, _) = tokio::join!(api, ingest);
+    let (api_result, _, _) = tokio::join!(api, ingest, dispatch);
     api_result.context("API server failed")?;
 
     tracing::info!("shutdown complete");

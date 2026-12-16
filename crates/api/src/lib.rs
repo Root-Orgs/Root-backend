@@ -72,6 +72,10 @@ pub fn router(state: AppState, cors: CorsLayer) -> Router {
         // reporting
         .route("/v1/vaults/{vault_id}/balances", get(routes::balances))
         .route("/v1/vaults/{vault_id}/deposits", get(routes::deposits))
+        .route(
+            "/v1/vaults/{vault_id}/webhooks",
+            post(routes::create_webhook).get(routes::list_webhooks),
+        )
         .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

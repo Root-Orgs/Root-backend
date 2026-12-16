@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mux", "crates/ingest", "crates/store", "crates/worker", "crates/api", "bin/server"]
+members = ["crates/mux", "crates/ingest", "crates/store", "crates/worker", "crates/api", "crates/webhooks", "bin/server"]
 exclude = ["contracts"]
 
 [workspace.package]
@@ -47,6 +47,7 @@ root-ingest = { path = "crates/ingest" }
 root-store = { path = "crates/store" }
 root-worker = { path = "crates/worker" }
 root-api = { path = "crates/api" }
+root-webhooks = { path = "crates/webhooks" }
 
 [profile.release]
 lto = "thin"

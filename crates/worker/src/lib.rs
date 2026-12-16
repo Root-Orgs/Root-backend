@@ -9,6 +9,8 @@
 //! The other order would advance past deposits that were never recorded, and
 //! nothing downstream would ever notice the gap.
 
+pub mod dispatch;
+
 use std::time::Duration;
 
 use root_ingest::{ClientError, PollError, Poller, SorobanRpc, VaultAddress, VaultScanner};
@@ -146,6 +148,14 @@ impl Worker {
                 .await?;
         }
 
+        // Queue notifications for anything newly recorded. Idempotent, so a
+        // replayed range does not fire a second notification.
+        if recorded.inserted > 0 {
+            if let Err(err) = self.store.enqueue_deliveries(vault.id).await {
+                tracing::error!(vault_id = %vault.id, %err, "queueing webhooks failed");
+            }
+        }
+
         if recorded.inserted > 0 {
             tracing::info!(
                 vault_id = %vault.id,
@@ -228,3 +238,5 @@ impl Worker {
         }
     }
 }
+
+pub use dispatch::{DispatchReport, Dispatcher};

@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 root-ingest = { workspace = true }
 root-store = { workspace = true }
+root-webhooks = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }

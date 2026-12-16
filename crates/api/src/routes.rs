@@ -260,6 +260,67 @@ pub async fn deposits(
     Ok(Json(state.store.deposits(vault_id, limit).await?))
 }
 
+// ---- webhooks -----------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct NewWebhook {
+    pub url: String,
+}
+
+#[derive(Serialize)]
+pub struct WebhookCreated {
+    #[serde(flatten)]
+    pub webhook: root_store::Webhook,
+    /// Returned exactly once. There is no endpoint that reads it back: a
+    /// signing secret a merchant can re-fetch is one an attacker with a
+    /// stolen token can fetch too.
+    pub secret: String,
+}
+
+pub async fn create_webhook(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Path(vault_id): Path<Uuid>,
+    Json(body): Json<NewWebhook>,
+) -> ApiResult<(StatusCode, Json<WebhookCreated>)> {
+    owned_vault(&state, vault_id, merchant_id).await?;
+
+    let url = body.url.trim();
+    if !is_acceptable_webhook_url(url) {
+        return Err(ApiError::BadRequest(
+            "webhook url must be https:// (http:// is allowed only for localhost)".into(),
+        ));
+    }
+
+    let secret = root_webhooks::generate_secret();
+    let (webhook, secret) = state
+        .store
+        .create_webhook(vault_id, url, &secret)
+        .await
+        .map_err(|e| ApiError::or_conflict(e, ApiError::BadRequest("that url is already registered".into())))?;
+
+    Ok((StatusCode::CREATED, Json(WebhookCreated { webhook, secret })))
+}
+
+pub async fn list_webhooks(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Path(vault_id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    owned_vault(&state, vault_id, merchant_id).await?;
+
+    let webhooks = state.store.webhooks_for_vault(vault_id).await?;
+    let stats = state.store.delivery_stats(vault_id).await?;
+
+    Ok(Json(json!({
+        "webhooks": webhooks,
+        "deliveries": stats
+            .into_iter()
+            .map(|(status, count)| (status, json!(count)))
+            .collect::<serde_json::Map<String, Value>>(),
+    })))
+}
+
 // ---- helpers ------------------------------------------------------------
 
 /// Resolve a vault through the ownership-scoped query.
@@ -273,6 +334,31 @@ async fn owned_vault(state: &AppState, vault_id: Uuid, merchant_id: Uuid) -> Api
         .vault_owned_by(vault_id, merchant_id)
         .await?
         .ok_or(ApiError::NotFound("vault"))
+}
+
+/// Webhook endpoints must be `https://`.
+///
+/// A signature proves the payload came from us and was not altered; it does
+/// nothing to hide it, and these bodies carry customer balances and deposit
+/// addresses. The one exception is loopback, so the quickstart and the test
+/// suite can run a receiver locally without certificates.
+fn is_acceptable_webhook_url(url: &str) -> bool {
+    if let Some(rest) = url.strip_prefix("https://") {
+        return !rest.is_empty();
+    }
+
+    url.strip_prefix("http://")
+        .map(|rest| {
+            // An IPv6 literal is bracketed and full of colons, so the host
+            // cannot simply be split off at the first ':'.
+            let host = if let Some(end) = rest.strip_prefix('[').and_then(|r| r.find(']')) {
+                &rest[..end + 2]
+            } else {
+                rest.split(['/', ':', '?']).next().unwrap_or_default()
+            };
+            matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+        })
+        .unwrap_or(false)
 }
 
 fn normalise_email(raw: &str) -> ApiResult<String> {
@@ -297,6 +383,31 @@ mod tests {
     fn obviously_invalid_emails_are_refused() {
         for bad in ["", "   ", "no-at-sign", "@leading", "trailing@"] {
             assert!(normalise_email(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn webhook_urls_must_be_https_or_loopback() {
+        for ok in [
+            "https://merchant.example/hooks",
+            "http://localhost:9000/hooks",
+            "http://127.0.0.1:9000/hooks",
+            "http://[::1]:9000/hooks",
+        ] {
+            assert!(is_acceptable_webhook_url(ok), "{ok}");
+        }
+
+        for bad in [
+            "http://merchant.example/hooks",
+            // The obvious bypasses: a loopback-looking prefix on a real host.
+            "http://localhost.evil.example/hooks",
+            "http://127.0.0.1.evil.example/hooks",
+            "ftp://merchant.example",
+            "https://",
+            "",
+            "merchant.example",
+        ] {
+            assert!(!is_acceptable_webhook_url(bad), "{bad}");
         }
     }
 

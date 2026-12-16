@@ -1470,6 +1470,7 @@ dependencies = [
  "root-ingest",
  "root-mux",
  "root-store",
+ "root-webhooks",
  "serde",
  "serde_json",
  "thiserror",
@@ -1531,12 +1532,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "root-webhooks"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "hmac",
+ "rand 0.8.8",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "root-worker"
 version = "0.1.0"
 dependencies = [
  "root-ingest",
  "root-mux",
  "root-store",
+ "root-webhooks",
  "sqlx",
  "stellar-strkey",
  "thiserror",

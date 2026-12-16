@@ -13,13 +13,13 @@ use crate::StoreError;
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub(crate) fn parse_u64(value: String, column: &'static str) -> Result<u64> {
+pub fn parse_u64(value: String, column: &'static str) -> Result<u64> {
     value
         .parse()
         .map_err(|_| StoreError::NumericOutOfRange { column, value })
 }
 
-pub(crate) fn parse_i128(value: String, column: &'static str) -> Result<i128> {
+pub fn parse_i128(value: String, column: &'static str) -> Result<i128> {
     value
         .parse()
         .map_err(|_| StoreError::NumericOutOfRange { column, value })

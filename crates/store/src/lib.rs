@@ -15,7 +15,10 @@ use sqlx::{postgres::PgPoolOptions, PgPool, Row};
 use uuid::Uuid;
 
 pub mod models;
+pub mod webhooks;
+
 pub use models::{Customer, Deposit, Merchant, Vault};
+pub use webhooks::{DueDelivery, Webhook};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -48,7 +51,7 @@ impl StoreError {
     }
 }
 
-type Result<T> = std::result::Result<T, StoreError>;
+pub(crate) type Result<T> = std::result::Result<T, StoreError>;
 
 #[derive(Clone, Debug)]
 pub struct Store {

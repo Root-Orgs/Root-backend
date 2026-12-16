@@ -10,6 +10,7 @@ authors.workspace = true
 root-ingest = { workspace = true }
 root-mux = { workspace = true }
 root-store = { workspace = true }
+root-webhooks = { workspace = true }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tokio = { workspace = true }
