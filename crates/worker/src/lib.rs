@@ -1,0 +1,201 @@
+//! The deposit ingest worker.
+//!
+//! One pass per vault: resume from the stored cursor, drain whatever RPC has,
+//! write the credits, then save the new cursor.
+//!
+//! **That order is the whole design.** Credits commit first and the cursor
+//! moves second, so a crash in between replays a range that was already
+//! written — which the unique constraint on `deposits.event_cursor` absorbs.
+//! The other order would advance past deposits that were never recorded, and
+//! nothing downstream would ever notice the gap.
+
+use std::time::Duration;
+
+use root_ingest::{ClientError, PollError, Poller, SorobanRpc, VaultAddress, VaultScanner};
+use root_store::{RecordOutcome, Store, StoreError, Vault};
+use uuid::Uuid;
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkerError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+
+    #[error(transparent)]
+    Client(#[from] ClientError),
+
+    #[error("vault {vault_id} has an unparseable address {address:?}")]
+    BadVaultAddress { vault_id: Uuid, address: String },
+}
+
+/// Outcome of syncing one vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultSync {
+    pub vault_id: Uuid,
+    pub recorded: RecordOutcome,
+    pub pages: usize,
+    /// `Some(ledger)` when fully caught up, `None` when more pages remain.
+    pub caught_up_to: Option<u32>,
+    /// Set when the stored cursor fell outside RPC retention. The cursor is
+    /// deliberately left untouched: advancing it would paper over a gap that
+    /// has to be backfilled from the chain.
+    pub stalled: Option<String>,
+}
+
+impl VaultSync {
+    pub fn is_stalled(&self) -> bool {
+        self.stalled.is_some()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TickReport {
+    pub vaults: Vec<VaultSync>,
+}
+
+impl TickReport {
+    pub fn credited(&self) -> usize {
+        self.vaults.iter().map(|v| v.recorded.inserted).sum()
+    }
+
+    pub fn stalled(&self) -> impl Iterator<Item = &VaultSync> {
+        self.vaults.iter().filter(|v| v.is_stalled())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Worker {
+    store: Store,
+    rpc: SorobanRpc,
+    /// SAC contracts whose transfers count as deposits.
+    tokens: Vec<String>,
+    poll_interval: Duration,
+    max_pages: usize,
+}
+
+impl Worker {
+    pub fn new(store: Store, rpc: SorobanRpc, tokens: Vec<String>) -> Self {
+        Self {
+            store,
+            rpc,
+            tokens,
+            poll_interval: Duration::from_secs(5),
+            max_pages: 50,
+        }
+    }
+
+    pub fn with_poll_interval(mut self, interval: Duration) -> Self {
+        self.poll_interval = interval;
+        self
+    }
+
+    pub fn with_max_pages(mut self, pages: usize) -> Self {
+        self.max_pages = pages.max(1);
+        self
+    }
+
+    /// Sync one vault.
+    pub async fn sync_vault(&self, vault: &Vault) -> Result<VaultSync, WorkerError> {
+        let address = VaultAddress::parse(&vault.contract_address).map_err(|_| {
+            WorkerError::BadVaultAddress {
+                vault_id: vault.id,
+                address: vault.contract_address.clone(),
+            }
+        })?;
+
+        let scanner = VaultScanner::new(address).accepting(self.tokens.clone());
+
+        let mut poller = match self.store.cursor(vault.id).await? {
+            Some(cursor) => Poller::resume(self.tokens.clone(), cursor),
+            None => Poller::from_ledger(self.tokens.clone(), vault.start_ledger.max(0) as u32),
+        };
+
+        let outcome = match self.rpc.drain(&mut poller, &scanner, self.max_pages).await {
+            Ok(outcome) => outcome,
+            // A cursor outside retention is not recoverable by polling. Leave
+            // it where it is and surface it; moving it would hide the gap.
+            Err(ClientError::Poll(err @ PollError::CursorExpired { .. })) => {
+                tracing::error!(vault_id = %vault.id, %err, "ingest stalled: cursor expired");
+                return Ok(VaultSync {
+                    vault_id: vault.id,
+                    recorded: RecordOutcome::default(),
+                    pages: 0,
+                    caught_up_to: None,
+                    stalled: Some(err.to_string()),
+                });
+            }
+            Err(other) => return Err(other.into()),
+        };
+
+        // Credits first...
+        let recorded = self.store.record_credits(vault.id, &outcome.credits).await?;
+
+        // ...cursor second. A crash between these replays; it never skips.
+        if let Some(cursor) = poller.cursor() {
+            self.store
+                .save_cursor(vault.id, cursor, outcome.caught_up_to.map(|l| l as i32))
+                .await?;
+        }
+
+        if recorded.inserted > 0 {
+            tracing::info!(
+                vault_id = %vault.id,
+                credited = recorded.inserted,
+                duplicates = recorded.duplicates,
+                unattributed = recorded.unattributed,
+                "recorded deposits"
+            );
+        }
+
+        Ok(VaultSync {
+            vault_id: vault.id,
+            recorded,
+            pages: outcome.pages,
+            caught_up_to: outcome.caught_up_to,
+            stalled: None,
+        })
+    }
+
+    /// One pass over every vault.
+    ///
+    /// A single failing vault must not stop the others: its error is logged
+    /// and the pass continues, so one bad contract address cannot halt
+    /// ingestion for every other merchant.
+    pub async fn tick(&self) -> Result<TickReport, WorkerError> {
+        let vaults = self.store.all_vaults().await?;
+        let mut report = TickReport::default();
+
+        for vault in &vaults {
+            match self.sync_vault(vault).await {
+                Ok(sync) => report.vaults.push(sync),
+                Err(err) => {
+                    tracing::error!(vault_id = %vault.id, %err, "vault sync failed");
+                }
+            }
+        }
+
+        Ok(report)
+    }
+
+    /// Poll forever, until `shutdown` resolves.
+    pub async fn run(self, shutdown: impl std::future::Future<Output = ()>) {
+        tokio::pin!(shutdown);
+
+        loop {
+            tokio::select! {
+                _ = &mut shutdown => {
+                    tracing::info!("ingest worker shutting down");
+                    return;
+                }
+                _ = tokio::time::sleep(self.poll_interval) => {
+                    match self.tick().await {
+                        Ok(report) if report.credited() > 0 => {
+                            tracing::info!(credited = report.credited(), "tick");
+                        }
+                        Ok(_) => {}
+                        Err(err) => tracing::error!(%err, "tick failed"),
+                    }
+                }
+            }
+        }
+    }
+}
