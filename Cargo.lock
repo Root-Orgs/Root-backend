@@ -2155,9 +2155,12 @@ name = "root-store"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hex",
+ "rand 0.8.8",
  "root-ingest",
  "root-mux",
  "serde",
+ "sha2",
  "sqlx",
  "stellar-strkey",
  "thiserror 2.0.21",

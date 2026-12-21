@@ -23,6 +23,9 @@ pub enum ApiError {
     #[error("authentication required")]
     Unauthenticated,
 
+    #[error("{0}")]
+    Forbidden(String),
+
     #[error("{0} not found")]
     NotFound(&'static str),
 
@@ -53,6 +56,7 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
+            Self::Forbidden(_) => StatusCode::FORBIDDEN,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::VaultTaken | Self::ReferenceTaken => StatusCode::CONFLICT,
             Self::NotConfigured(_) => StatusCode::NOT_IMPLEMENTED,

@@ -98,9 +98,60 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// An authenticated merchant, extracted from the bearer token.
+/// Prefix identifying an API key rather than a dashboard JWT.
+pub const API_KEY_PREFIX: &str = "rk_";
+
+/// How the caller proved who they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Credential {
+    /// A human, signed into the dashboard. Full access to their own data.
+    Dashboard,
+    /// A machine. Carries a scope, and may be pinned to a single vault.
+    ApiKey {
+        scope: root_store::Scope,
+        vault_id: Option<Uuid>,
+    },
+}
+
+/// An authenticated merchant.
+///
+/// One extractor handles both credential types so no handler can accidentally
+/// accept only one of them — and so adding a route cannot accidentally leave
+/// API keys unauthorised or, worse, unchecked.
 #[derive(Clone, Copy, Debug)]
-pub struct Merchant(pub Uuid);
+pub struct Merchant(pub Uuid, pub Credential);
+
+impl Merchant {
+    pub fn id(&self) -> Uuid {
+        self.0
+    }
+
+    /// Reject a read-only key on a mutating route.
+    pub fn require_write(&self) -> Result<(), ApiError> {
+        match self.1 {
+            Credential::Dashboard => Ok(()),
+            Credential::ApiKey { scope, .. } if scope.allows_write() => Ok(()),
+            Credential::ApiKey { .. } => Err(ApiError::Forbidden(
+                "this API key is read-only".into(),
+            )),
+        }
+    }
+
+    /// Reject a vault-scoped key reaching a vault it was not issued for.
+    ///
+    /// Checked in addition to merchant ownership, never instead of it.
+    pub fn require_vault(&self, vault_id: Uuid) -> Result<(), ApiError> {
+        match self.1 {
+            Credential::ApiKey {
+                vault_id: Some(allowed),
+                ..
+            } if allowed != vault_id => Err(ApiError::Forbidden(
+                "this API key is scoped to a different vault".into(),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
 
 impl FromRequestParts<AppState> for Merchant {
     type Rejection = ApiError;
@@ -109,14 +160,35 @@ impl FromRequestParts<AppState> for Merchant {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = parts
+        let presented = parts
             .headers
             .get(AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
             .ok_or(ApiError::Unauthenticated)?;
 
-        Ok(Merchant(state.keys.verify(token.trim())?))
+        if presented.starts_with(API_KEY_PREFIX) {
+            let resolved = state
+                .store
+                .resolve_api_key(presented)
+                .await?
+                .ok_or(ApiError::Unauthenticated)?;
+
+            return Ok(Merchant(
+                resolved.merchant_id,
+                Credential::ApiKey {
+                    scope: resolved.scope,
+                    vault_id: resolved.vault_id,
+                },
+            ));
+        }
+
+        Ok(Merchant(
+            state.keys.verify(presented)?,
+            Credential::Dashboard,
+        ))
     }
 }
 

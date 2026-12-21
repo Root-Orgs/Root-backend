@@ -14,10 +14,12 @@ use root_mux::VaultAddress;
 use sqlx::{postgres::PgPoolOptions, PgPool, Row};
 use uuid::Uuid;
 
+pub mod api_keys;
 pub mod models;
 pub mod webhooks;
 
 pub use models::{Customer, Deposit, Merchant, Vault};
+pub use api_keys::{ApiKey, ResolvedKey, Scope};
 pub use webhooks::{DueDelivery, Webhook};
 
 #[derive(Debug, thiserror::Error)]

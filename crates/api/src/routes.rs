@@ -102,9 +102,12 @@ pub async fn login(
 const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHR2YWx1ZQ$\
                           3hH7mHGZ1XW9vJZr5uQhVZ0Lm8h8W5oZ2xKqTqGqD7g";
 
-pub async fn me(State(state): State<AppState>, Merchant(id): Merchant) -> ApiResult<Json<Value>> {
-    let vaults = state.store.vaults_for_merchant(id).await?;
-    Ok(Json(json!({ "merchant_id": id, "vaults": vaults.len() })))
+pub async fn me(State(state): State<AppState>, merchant: Merchant) -> ApiResult<Json<Value>> {
+    let vaults = state.store.vaults_for_merchant(merchant.id()).await?;
+    Ok(Json(json!({
+        "merchant_id": merchant.id(),
+        "vaults": vaults.len(),
+    })))
 }
 
 // ---- vaults -------------------------------------------------------------
@@ -120,9 +123,11 @@ pub struct NewVault {
 
 pub async fn create_vault(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Json(body): Json<NewVault>,
 ) -> ApiResult<(StatusCode, Json<Vault>)> {
+    merchant.require_write()?;
+
     if body.start_ledger < 0 {
         return Err(ApiError::BadRequest("start_ledger must not be negative".into()));
     }
@@ -130,7 +135,7 @@ pub async fn create_vault(
     let vault = state
         .store
         .create_vault(
-            merchant_id,
+            merchant.id(),
             body.contract_address.trim(),
             &state.network,
             body.label.as_deref(),
@@ -173,9 +178,11 @@ pub struct DeployedVault {
 /// too high silently skips real deposits.
 pub async fn deploy_vault(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Json(body): Json<DeployVault>,
 ) -> ApiResult<(StatusCode, Json<DeployedVault>)> {
+    merchant.require_write()?;
+
     let deployer = state
         .deployer
         .as_ref()
@@ -198,7 +205,7 @@ pub async fn deploy_vault(
     let vault = state
         .store
         .create_vault(
-            merchant_id,
+            merchant.id(),
             &deployed.contract_address,
             &state.network,
             body.label.as_deref().map(str::trim).filter(|l| !l.is_empty()),
@@ -226,17 +233,17 @@ pub async fn deploy_vault(
 
 pub async fn list_vaults(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
 ) -> ApiResult<Json<Vec<Vault>>> {
-    Ok(Json(state.store.vaults_for_merchant(merchant_id).await?))
+    Ok(Json(state.store.vaults_for_merchant(merchant.id()).await?))
 }
 
 pub async fn get_vault(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Path(vault_id): Path<Uuid>,
 ) -> ApiResult<Json<Vault>> {
-    Ok(Json(owned_vault(&state, vault_id, merchant_id).await?))
+    Ok(Json(owned_vault(&state, vault_id, &merchant).await?))
 }
 
 // ---- customers ----------------------------------------------------------
@@ -249,11 +256,12 @@ pub struct NewCustomer {
 
 pub async fn create_customer(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Path(vault_id): Path<Uuid>,
     Json(body): Json<NewCustomer>,
 ) -> ApiResult<(StatusCode, Json<Customer>)> {
-    owned_vault(&state, vault_id, merchant_id).await?;
+    merchant.require_write()?;
+    owned_vault(&state, vault_id, &merchant).await?;
 
     let reference = body.reference.as_deref().map(str::trim).filter(|r| !r.is_empty());
 
@@ -268,10 +276,10 @@ pub async fn create_customer(
 
 pub async fn list_customers(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Path(vault_id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<Customer>>> {
-    owned_vault(&state, vault_id, merchant_id).await?;
+    owned_vault(&state, vault_id, &merchant).await?;
     Ok(Json(state.store.customers(vault_id).await?))
 }
 
@@ -293,11 +301,11 @@ pub struct BalanceRow {
 
 pub async fn balances(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Path(vault_id): Path<Uuid>,
     Query(q): Query<AssetQuery>,
 ) -> ApiResult<Json<Value>> {
-    owned_vault(&state, vault_id, merchant_id).await?;
+    owned_vault(&state, vault_id, &merchant).await?;
     let asset = q.asset.as_deref().unwrap_or("native");
 
     let rows = state.store.customer_balances(vault_id, asset).await?;
@@ -324,11 +332,11 @@ pub struct LimitQuery {
 
 pub async fn deposits(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Path(vault_id): Path<Uuid>,
     Query(q): Query<LimitQuery>,
 ) -> ApiResult<Json<Vec<Deposit>>> {
-    owned_vault(&state, vault_id, merchant_id).await?;
+    owned_vault(&state, vault_id, &merchant).await?;
 
     // Clamp rather than reject: an unbounded limit is a cheap way to make the
     // database do unbounded work on an authenticated endpoint.
@@ -356,11 +364,12 @@ pub struct WebhookCreated {
 
 pub async fn create_webhook(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Path(vault_id): Path<Uuid>,
     Json(body): Json<NewWebhook>,
 ) -> ApiResult<(StatusCode, Json<WebhookCreated>)> {
-    owned_vault(&state, vault_id, merchant_id).await?;
+    merchant.require_write()?;
+    owned_vault(&state, vault_id, &merchant).await?;
 
     let url = body.url.trim();
     if !is_acceptable_webhook_url(url) {
@@ -381,10 +390,10 @@ pub async fn create_webhook(
 
 pub async fn list_webhooks(
     State(state): State<AppState>,
-    Merchant(merchant_id): Merchant,
+    merchant: Merchant,
     Path(vault_id): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
-    owned_vault(&state, vault_id, merchant_id).await?;
+    owned_vault(&state, vault_id, &merchant).await?;
 
     let webhooks = state.store.webhooks_for_vault(vault_id).await?;
     let stats = state.store.delivery_stats(vault_id).await?;
@@ -398,6 +407,93 @@ pub async fn list_webhooks(
     })))
 }
 
+// ---- API keys -----------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct NewApiKey {
+    pub name: Option<String>,
+    /// Restrict the key to one vault. Recommended: a leaked key then reaches
+    /// one vault instead of the merchant's whole account.
+    pub vault_id: Option<Uuid>,
+    /// `read` or `write`. Defaults to `write`.
+    pub scope: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ApiKeyCreated {
+    #[serde(flatten)]
+    pub key: root_store::ApiKey,
+    /// The secret, returned exactly once. Nothing reads it back: only its
+    /// SHA-256 is stored, so a stolen dashboard session cannot harvest
+    /// existing keys, only mint new ones the merchant can see and revoke.
+    pub secret: String,
+}
+
+pub async fn create_api_key(
+    State(state): State<AppState>,
+    merchant: Merchant,
+    Json(body): Json<NewApiKey>,
+) -> ApiResult<(StatusCode, Json<ApiKeyCreated>)> {
+    // Deliberately dashboard-only: letting an API key mint more API keys
+    // turns one leaked credential into permanent, self-renewing access.
+    if merchant.1 != crate::auth::Credential::Dashboard {
+        return Err(ApiError::Forbidden(
+            "API keys can only be created from the dashboard".into(),
+        ));
+    }
+
+    let scope = match body.scope.as_deref() {
+        None => root_store::Scope::Write,
+        Some(raw) => root_store::Scope::parse(raw)
+            .ok_or_else(|| ApiError::BadRequest("scope must be 'read' or 'write'".into()))?,
+    };
+
+    if let Some(vault_id) = body.vault_id {
+        owned_vault(&state, vault_id, &merchant).await?;
+    }
+
+    let secret = root_store::api_keys::generate_key(state.network == "public");
+    let key = state
+        .store
+        .create_api_key(
+            merchant.id(),
+            &secret,
+            body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()),
+            body.vault_id,
+            scope,
+        )
+        .await?;
+
+    Ok((StatusCode::CREATED, Json(ApiKeyCreated { key, secret })))
+}
+
+pub async fn list_api_keys(
+    State(state): State<AppState>,
+    merchant: Merchant,
+) -> ApiResult<Json<Vec<root_store::ApiKey>>> {
+    Ok(Json(state.store.api_keys_for_merchant(merchant.id()).await?))
+}
+
+pub async fn revoke_api_key(
+    State(state): State<AppState>,
+    merchant: Merchant,
+    Path(key_id): Path<Uuid>,
+) -> ApiResult<StatusCode> {
+    // A compromised key must not be able to revoke the others and lock the
+    // real owner out while it keeps working.
+    if merchant.1 != crate::auth::Credential::Dashboard {
+        return Err(ApiError::Forbidden(
+            "API keys can only be revoked from the dashboard".into(),
+        ));
+    }
+
+    if state.store.revoke_api_key(merchant.id(), key_id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::NotFound("api key"))
+    }
+}
+
 // ---- helpers ------------------------------------------------------------
 
 /// Resolve a vault through the ownership-scoped query.
@@ -405,10 +501,18 @@ pub async fn list_webhooks(
 /// A merchant asking for someone else's vault gets the same 404 as one asking
 /// for a vault that does not exist — distinguishing the two would confirm
 /// which vault ids are real.
-async fn owned_vault(state: &AppState, vault_id: Uuid, merchant_id: Uuid) -> ApiResult<Vault> {
+/// Also enforces the credential's own vault scope, so a key issued for one
+/// vault cannot read another belonging to the same merchant.
+async fn owned_vault(
+    state: &AppState,
+    vault_id: Uuid,
+    merchant: &Merchant,
+) -> ApiResult<Vault> {
+    merchant.require_vault(vault_id)?;
+
     state
         .store
-        .vault_owned_by(vault_id, merchant_id)
+        .vault_owned_by(vault_id, merchant.id())
         .await?
         .ok_or(ApiError::NotFound("vault"))
 }

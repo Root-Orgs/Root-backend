@@ -13,7 +13,7 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     http::StatusCode,
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use tower_http::{
@@ -82,6 +82,12 @@ pub fn router(state: AppState, cors: CorsLayer) -> Router {
             "/v1/vaults/{vault_id}/webhooks",
             post(routes::create_webhook).get(routes::list_webhooks),
         )
+        // API keys
+        .route(
+            "/v1/api-keys",
+            post(routes::create_api_key).get(routes::list_api_keys),
+        )
+        .route("/v1/api-keys/{key_id}", delete(routes::revoke_api_key))
         .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
