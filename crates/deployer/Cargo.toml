@@ -1,0 +1,20 @@
+[package]
+name = "root-deployer"
+description = "Deploys a vault contract on behalf of a merchant, with the merchant as admin."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+stellar-rpc-client = "30.0.0"
+stellar-strkey = { workspace = true }
+stellar-xdr = { version = "30.0.0", features = ["std", "base64", "serde"] }
+ed25519-dalek = "2"
+sha2 = "0.10"
+rand = "0.8"
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
