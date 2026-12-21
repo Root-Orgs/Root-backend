@@ -432,6 +432,25 @@ impl Store {
             .collect()
     }
 
+    /// The token contract deposits of `asset` actually arrived through.
+    ///
+    /// Taken from recorded deposits rather than configuration, so
+    /// reconciliation compares against the contract the money really moved
+    /// on, even if the server's allowlist has since changed.
+    pub async fn token_for_asset(&self, vault_id: Uuid, asset: &str) -> Result<Option<String>> {
+        let row = sqlx::query(
+            "select token from deposits
+             where vault_id = $1 and asset = $2
+             order by ledger desc limit 1",
+        )
+        .bind(vault_id)
+        .bind(asset)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        row.map(|r| r.try_get("token")).transpose().map_err(Into::into)
+    }
+
     /// Total credited to a vault for one asset.
     pub async fn vault_total(&self, vault_id: Uuid, asset: &str) -> Result<i128> {
         let row = sqlx::query(

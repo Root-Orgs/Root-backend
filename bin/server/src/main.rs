@@ -4,7 +4,7 @@ use std::{env, sync::Arc, time::Duration};
 
 use anyhow::{bail, Context, Result};
 use root_api::{dev_cors, router, AppState, Keys};
-use root_deployer::Deployer;
+use root_deployer::{ChainReader, Deployer};
 use root_ingest::SorobanRpc;
 use root_store::Store;
 use root_worker::{Dispatcher, Worker};
@@ -28,6 +28,15 @@ struct Config {
 }
 
 fn load_config() -> Result<Config> {
+    // Load .env if one is present. Real environment variables still win, so a
+    // deployment that sets them directly is unaffected, and a stale .env on a
+    // developer's machine cannot override what the platform injected.
+    match dotenvy::dotenv() {
+        Ok(path) => tracing::info!(path = %path.display(), "loaded .env"),
+        Err(err) if err.not_found() => {}
+        Err(err) => tracing::warn!(%err, "could not read .env"),
+    }
+
     let jwt_secret = env::var("JWT_SECRET").context("JWT_SECRET must be set")?;
     if jwt_secret.len() < MIN_SECRET_LEN {
         bail!("JWT_SECRET must be at least {MIN_SECRET_LEN} characters");
@@ -117,6 +126,8 @@ async fn main() -> Result<()> {
         keys: Keys::new(config.jwt_secret.as_bytes()),
         network: config.network.clone(),
         deployer,
+        chain: Arc::new(ChainReader::new(&config.rpc_url)),
+        deposit_tokens: config.tokens.clone(),
     };
 
     let store_for_dispatch = store.clone();

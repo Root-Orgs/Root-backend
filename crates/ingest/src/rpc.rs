@@ -36,6 +36,16 @@ pub enum PollError {
         missed: u32,
     },
 
+    #[error(
+        "start ledger {start_ledger} is older than RPC retention ({oldest_ledger}); \
+         {missed} ledgers can no longer be fetched and must be backfilled from the chain"
+    )]
+    StartLedgerExpired {
+        start_ledger: u32,
+        oldest_ledger: u32,
+        missed: u32,
+    },
+
     #[error("malformed cursor: {0:?}")]
     BadCursor(String),
 
@@ -59,6 +69,12 @@ pub struct EventPage {
 impl EventPage {
     pub fn parse(response: &Value) -> Result<Self, PollError> {
         if let Some(err) = response.get("error") {
+            // RPC rejects a startLedger below its retention window. Without
+            // recognising it, the worker treats this as a transient failure
+            // and retries the same doomed request forever.
+            if let Some(expired) = start_ledger_expired(err) {
+                return Err(expired);
+            }
             return Err(PollError::Rpc(err.to_string()));
         }
         let result = response
@@ -98,6 +114,26 @@ pub enum Progress {
     MorePending,
     /// A short page: everything up to `latest_ledger` has been consumed.
     CaughtUp { latest_ledger: u32 },
+}
+
+/// Recognise RPC's "startLedger must be within the ledger range: A - B".
+///
+/// Matched on the message because the code is a generic -32600, shared with
+/// every other malformed request.
+fn start_ledger_expired(error: &Value) -> Option<PollError> {
+    let message = error.get("message").and_then(Value::as_str)?;
+    if !message.contains("startLedger must be within") {
+        return None;
+    }
+
+    let (oldest, _) = message.rsplit_once(" - ")?;
+    let oldest_ledger: u32 = oldest.rsplit(' ').next()?.parse().ok()?;
+
+    Some(PollError::StartLedgerExpired {
+        start_ledger: 0,
+        oldest_ledger,
+        missed: 0,
+    })
 }
 
 /// Extract the ledger sequence a cursor points at.
@@ -155,6 +191,11 @@ impl Poller {
 
     pub fn limit(&self) -> usize {
         self.limit
+    }
+
+    /// Ledger this poller would start from, when it has no cursor yet.
+    pub fn start_ledger(&self) -> u32 {
+        self.start_ledger
     }
 
     /// The JSON-RPC request for the next page.
@@ -271,6 +312,33 @@ mod tests {
         let page = EventPage::parse(&response).unwrap();
         assert_eq!(page.latest_ledger, 6_269_361);
         assert_eq!(page.oldest_ledger, 6_148_402);
+    }
+
+    #[test]
+    fn recognises_an_expired_start_ledger() {
+        // Verbatim from testnet RPC when a vault's deploy ledger aged out.
+        let response = json!({"error": {
+            "code": -32600,
+            "message": "startLedger must be within the ledger range: 6248770 - 6369729",
+        }});
+
+        match EventPage::parse(&response) {
+            Err(PollError::StartLedgerExpired { oldest_ledger, .. }) => {
+                assert_eq!(oldest_ledger, 6_248_770);
+            }
+            other => panic!("expected StartLedgerExpired, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn other_rpc_errors_are_not_mistaken_for_expiry() {
+        // Shares the -32600 code, so matching on the code alone would be wrong.
+        let response = json!({"error": {
+            "code": -32600,
+            "message": "filters must not be empty",
+        }});
+
+        assert!(matches!(EventPage::parse(&response), Err(PollError::Rpc(_))));
     }
 
     #[test]

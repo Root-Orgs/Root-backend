@@ -123,10 +123,13 @@ impl Worker {
 
         let outcome = match self.rpc.drain(&mut poller, &scanner, self.max_pages).await {
             Ok(outcome) => outcome,
-            // A cursor outside retention is not recoverable by polling. Leave
-            // it where it is and surface it; moving it would hide the gap.
-            Err(ClientError::Poll(err @ PollError::CursorExpired { .. })) => {
-                tracing::error!(vault_id = %vault.id, %err, "ingest stalled: cursor expired");
+            // Neither of these is recoverable by polling: the ledgers are
+            // simply no longer served. Leave the cursor where it is and
+            // surface the gap; advancing past it would hide missing deposits.
+            Err(ClientError::Poll(
+                err @ (PollError::CursorExpired { .. } | PollError::StartLedgerExpired { .. }),
+            )) => {
+                tracing::warn!(vault_id = %vault.id, %err, "ingest stalled: ledgers outside RPC retention");
                 return Ok(VaultSync {
                     vault_id: vault.id,
                     recorded: RecordOutcome::default(),

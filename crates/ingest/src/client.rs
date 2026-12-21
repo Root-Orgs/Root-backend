@@ -63,7 +63,21 @@ impl SorobanRpc {
     /// Fetch one page for the poller's current position.
     pub async fn fetch_page(&self, poller: &Poller) -> Result<EventPage, ClientError> {
         let response = self.post(&poller.next_request()).await?;
-        Ok(EventPage::parse(&response)?)
+
+        match EventPage::parse(&response) {
+            // The parser sees only the response, so it cannot know which
+            // ledger was asked for or how wide the gap is. Fill that in here.
+            Err(PollError::StartLedgerExpired { oldest_ledger, .. }) => {
+                let start_ledger = poller.start_ledger();
+                Err(PollError::StartLedgerExpired {
+                    start_ledger,
+                    oldest_ledger,
+                    missed: oldest_ledger.saturating_sub(start_ledger),
+                }
+                .into())
+            }
+            other => Ok(other?),
+        }
     }
 
     /// Drain every pending page, returning the credits for one vault.

@@ -23,7 +23,7 @@ use tower_http::{
     trace::TraceLayer,
 };
 
-use root_deployer::Deployer;
+use root_deployer::{ChainReader, Deployer};
 use root_store::Store;
 
 pub use auth::Keys;
@@ -44,6 +44,12 @@ pub struct AppState {
     /// configured — the deploy endpoint then returns 501 rather than 500, so
     /// an operator can tell "not set up" from "broken".
     pub deployer: Option<Arc<Deployer>>,
+    /// Reads chain state. Needs no key, so reconciliation works on a
+    /// deployment with no `DEPLOYER_SECRET`.
+    pub chain: Arc<ChainReader>,
+    /// SAC contracts credited as deposits, used as a fallback when a vault
+    /// has no deposits yet to infer the token from.
+    pub deposit_tokens: Vec<String>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -78,6 +84,10 @@ pub fn router(state: AppState, cors: CorsLayer) -> Router {
         // reporting
         .route("/v1/vaults/{vault_id}/balances", get(routes::balances))
         .route("/v1/vaults/{vault_id}/deposits", get(routes::deposits))
+        .route(
+            "/v1/vaults/{vault_id}/reconciliation",
+            get(routes::reconciliation),
+        )
         .route(
             "/v1/vaults/{vault_id}/webhooks",
             post(routes::create_webhook).get(routes::list_webhooks),

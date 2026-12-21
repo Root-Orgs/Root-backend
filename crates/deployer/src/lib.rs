@@ -11,6 +11,9 @@
 //! attacker waste XLM on deployments; it does not move one unit of any
 //! merchant's funds.
 
+pub mod balance;
+pub use balance::ChainReader;
+
 use ed25519_dalek::{Signer, SigningKey};
 use rand::RngCore;
 use sha2::{Digest, Sha256};

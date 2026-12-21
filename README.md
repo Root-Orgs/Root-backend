@@ -156,6 +156,7 @@ curl -X POST $ROOT/v1/vaults/$VAULT/customers \
 |---|---|
 | `GET /v1/vaults/{id}/balances?asset=native` | Per-customer totals and the vault total. |
 | `GET /v1/vaults/{id}/deposits?limit=50` | Deposit feed with tx hashes. |
+| `GET /v1/vaults/{id}/reconciliation?asset=native` | Credited total vs the contract's real on-chain balance, and the drift between them. |
 
 Amounts are **JSON strings**, not numbers. Stellar amounts are `i128` with 7
 decimal places; a JSON number silently rounds past 2⁵³, which for 7-decimal
@@ -216,6 +217,30 @@ A Cargo workspace. The contract is a separate workspace under `contracts/`.
 | [`crates/deployer`](crates/deployer) | Server-side vault deployment |
 | [`crates/api`](crates/api) | REST API |
 | [`bin/server`](bin/server) | Composes API + worker + dispatcher |
+
+### Reconciliation
+
+`GET /v1/vaults/{id}/reconciliation` answers the only question that matters
+for a ledger holding other people's money: does it agree with the chain?
+
+```jsonc
+{
+  "credited":  "30000000",   // what Root's books say
+  "on_chain":  "20000000",   // what the contract actually holds
+  "drift":     "-10000000",
+  "in_sync":   false,
+  "explanation": "Root credited more than the chain holds. Funds have been
+                  withdrawn from the contract directly; Root's ledger does
+                  not decrement on withdrawal."
+}
+```
+
+The on-chain figure is read straight from the Stellar Asset Contract's balance
+ledger entry — a keyless read, so this works on a deployment with no
+`DEPLOYER_SECRET` and never needs an account to sign or pay with.
+
+A positive drift means deposits are still being ingested, or money arrived
+outside a customer address. A negative drift means funds left the contract.
 
 ### Three things that are easy to get wrong
 
@@ -297,12 +322,10 @@ database and no network.
 Honest list of what a production deployment still needs.
 
 **Payouts.** There is no withdrawal API. Money leaves by the admin invoking
-`withdraw` on the contract directly. Consequently **Root's ledger does not
-decrement on withdrawal** — `Σ customer balances` stays flat while the vault
-drains. The two only agree today because nothing has been withdrawn.
-
-**Reconciliation.** No job proves `Σ credited == on-chain vault balance`. For
-real money that is not optional.
+`withdraw` on the contract directly, and **Root's ledger does not decrement**
+when they do. `GET /reconciliation` makes that visible rather than silent — it
+reads the contract's real balance and reports the drift — but closing the gap
+needs a payout path that debits as it pays.
 
 **Ledger integrity.** Balances are `SUM(deposits)` with no debit side: no
 holds, no internal transfers, no double-entry.

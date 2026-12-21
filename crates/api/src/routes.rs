@@ -407,6 +407,68 @@ pub async fn list_webhooks(
     })))
 }
 
+// ---- reconciliation -----------------------------------------------------
+
+/// Compare what Root credited against what the chain actually holds.
+///
+/// This is the number that tells an operator whether the books are honest.
+/// Root's ledger counts deposits only, so the two diverge the moment the
+/// admin withdraws from the contract directly — and without this endpoint
+/// that divergence is invisible.
+pub async fn reconciliation(
+    State(state): State<AppState>,
+    merchant: Merchant,
+    Path(vault_id): Path<Uuid>,
+    Query(q): Query<AssetQuery>,
+) -> ApiResult<Json<Value>> {
+    let vault = owned_vault(&state, vault_id, &merchant).await?;
+    let asset = q.asset.as_deref().unwrap_or("native");
+
+    // Prefer the contract deposits actually arrived through; fall back to the
+    // configured allowlist for a vault that has not been paid yet.
+    let token = match state.store.token_for_asset(vault_id, asset).await? {
+        Some(token) => token,
+        None => state
+            .deposit_tokens
+            .first()
+            .cloned()
+            .ok_or(ApiError::NotConfigured("a deposit token"))?,
+    };
+
+    let credited = state.store.vault_total(vault_id, asset).await?;
+
+    let on_chain = state
+        .chain
+        .balance_of(&token, &vault.contract_address)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, vault_id = %vault_id, "on-chain balance read failed");
+            ApiError::Upstream("could not read the on-chain balance".into())
+        })?;
+
+    let drift = on_chain - credited;
+
+    Ok(Json(json!({
+        "asset": asset,
+        "token": token,
+        "contract_address": vault.contract_address,
+        // Strings throughout: i128 does not survive a JSON number.
+        "credited": credited.to_string(),
+        "on_chain": on_chain.to_string(),
+        "drift": drift.to_string(),
+        "in_sync": drift == 0,
+        // Spelled out, because the sign alone is easy to misread.
+        "explanation": match drift.signum() {
+            0 => "Credited balances match the chain exactly.",
+            1 => "The chain holds more than Root credited. Deposits are still \
+                  being ingested, or funds arrived outside a customer address.",
+            _ => "Root credited more than the chain holds. Funds have been \
+                  withdrawn from the contract directly; Root's ledger does not \
+                  decrement on withdrawal.",
+        },
+    })))
+}
+
 // ---- API keys -----------------------------------------------------------
 
 #[derive(Deserialize)]
