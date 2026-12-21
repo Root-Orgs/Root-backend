@@ -35,6 +35,12 @@ pub enum ApiError {
     #[error("that customer reference is already in use")]
     ReferenceTaken,
 
+    #[error("{0} is not configured on this server")]
+    NotConfigured(&'static str),
+
+    #[error("{0}")]
+    Upstream(String),
+
     #[error(transparent)]
     Store(#[from] root_store::StoreError),
 
@@ -49,6 +55,8 @@ impl ApiError {
             Self::InvalidCredentials | Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::EmailTaken | Self::VaultTaken | Self::ReferenceTaken => StatusCode::CONFLICT,
+            Self::NotConfigured(_) => StatusCode::NOT_IMPLEMENTED,
+            Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::Store(_) | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -56,7 +64,10 @@ impl ApiError {
     /// What the client is allowed to see.
     fn public_message(&self) -> String {
         match self {
+            // Only these can carry database or internal detail.
             Self::Store(_) | Self::Internal(_) => "internal error".to_owned(),
+            // Everything else is a message we wrote for the client, including
+            // NotConfigured and Upstream.
             other => other.to_string(),
         }
     }

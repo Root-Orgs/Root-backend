@@ -147,6 +147,83 @@ pub async fn create_vault(
     Ok((StatusCode::CREATED, Json(vault)))
 }
 
+#[derive(Deserialize)]
+pub struct DeployVault {
+    /// The merchant's Stellar account (`G...`) — normally supplied by their
+    /// connected wallet. This becomes the vault's admin.
+    pub admin_address: String,
+    pub label: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct DeployedVault {
+    #[serde(flatten)]
+    pub vault: Vault,
+    pub tx_hash: String,
+    /// Echoed back so the dashboard can show who controls the vault, and make
+    /// plain that it is the merchant rather than Root.
+    pub admin_address: String,
+}
+
+/// Deploy a vault for this merchant and register it in one step.
+///
+/// Root signs and pays for the deployment, but the contract's constructor
+/// sets `admin_address` as admin — Root cannot move the resulting funds. The
+/// start ledger is taken from the deployment itself; a hand-typed one that is
+/// too high silently skips real deposits.
+pub async fn deploy_vault(
+    State(state): State<AppState>,
+    Merchant(merchant_id): Merchant,
+    Json(body): Json<DeployVault>,
+) -> ApiResult<(StatusCode, Json<DeployedVault>)> {
+    let deployer = state
+        .deployer
+        .as_ref()
+        .ok_or(ApiError::NotConfigured("vault deployment"))?;
+
+    let admin = body.admin_address.trim();
+
+    let deployed = deployer.deploy_vault(admin).await.map_err(|e| match e {
+        root_deployer::DeployError::BadAdminAddress(a) => {
+            ApiError::BadRequest(format!("{a} is not a Stellar account address (expected G...)"))
+        }
+        other => {
+            // Chain-side failures are usually "fee account is empty", which an
+            // operator needs to see; the merchant just gets a 502.
+            tracing::error!(error = %other, "vault deployment failed");
+            ApiError::Upstream("could not deploy the vault contract".into())
+        }
+    })?;
+
+    let vault = state
+        .store
+        .create_vault(
+            merchant_id,
+            &deployed.contract_address,
+            &state.network,
+            body.label.as_deref().map(str::trim).filter(|l| !l.is_empty()),
+            i32::try_from(deployed.ledger).unwrap_or(i32::MAX),
+        )
+        .await
+        .map_err(|e| ApiError::or_conflict(e, ApiError::VaultTaken))?;
+
+    tracing::info!(
+        vault_id = %vault.id,
+        contract = %deployed.contract_address,
+        ledger = deployed.ledger,
+        "deployed vault for merchant"
+    );
+
+    Ok((
+        StatusCode::CREATED,
+        Json(DeployedVault {
+            vault,
+            tx_hash: deployed.tx_hash,
+            admin_address: admin.to_owned(),
+        }),
+    ))
+}
+
 pub async fn list_vaults(
     State(state): State<AppState>,
     Merchant(merchant_id): Merchant,

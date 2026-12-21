@@ -9,7 +9,7 @@ pub mod auth;
 pub mod error;
 pub mod routes;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     http::StatusCode,
@@ -23,6 +23,7 @@ use tower_http::{
     trace::TraceLayer,
 };
 
+use root_deployer::Deployer;
 use root_store::Store;
 
 pub use auth::Keys;
@@ -39,6 +40,10 @@ pub struct AppState {
     pub store: Store,
     pub keys: Keys,
     pub network: String,
+    /// Deploys vaults on a merchant's behalf. `None` when no deployer key is
+    /// configured — the deploy endpoint then returns 501 rather than 500, so
+    /// an operator can tell "not set up" from "broken".
+    pub deployer: Option<Arc<Deployer>>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -63,6 +68,7 @@ pub fn router(state: AppState, cors: CorsLayer) -> Router {
         .route("/v1/auth/me", get(routes::me))
         // vaults
         .route("/v1/vaults", post(routes::create_vault).get(routes::list_vaults))
+        .route("/v1/vaults/deploy", post(routes::deploy_vault))
         .route("/v1/vaults/{vault_id}", get(routes::get_vault))
         // customers and their deposit addresses
         .route(

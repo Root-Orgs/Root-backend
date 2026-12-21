@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 root-api = { workspace = true }
+root-deployer = { workspace = true }
 root-ingest = { workspace = true }
 root-store = { workspace = true }
 root-worker = { workspace = true }

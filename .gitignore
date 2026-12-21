@@ -4,4 +4,6 @@
 .env.local
 .stellar/
 *.wasm
+# ...except the built vault, which bin/server embeds for deployments.
+!contracts/vault/root_vault.wasm
 Cargo.lock.bak

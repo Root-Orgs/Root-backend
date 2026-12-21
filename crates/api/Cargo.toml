@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 root-ingest = { workspace = true }
 root-mux = { workspace = true }
+root-deployer = { workspace = true }
 root-store = { workspace = true }
 root-webhooks = { workspace = true }
 axum = { workspace = true }

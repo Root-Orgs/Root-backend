@@ -1,9 +1,10 @@
 //! Root: API + deposit ingest in one process.
 
-use std::{env, time::Duration};
+use std::{env, sync::Arc, time::Duration};
 
 use anyhow::{bail, Context, Result};
 use root_api::{dev_cors, router, AppState, Keys};
+use root_deployer::Deployer;
 use root_ingest::SorobanRpc;
 use root_store::Store;
 use root_worker::{Dispatcher, Worker};
@@ -20,6 +21,8 @@ struct Config {
     jwt_secret: String,
     rpc_url: String,
     network: String,
+    network_passphrase: String,
+    deployer_secret: Option<String>,
     tokens: Vec<String>,
     poll_interval: Duration,
 }
@@ -54,6 +57,11 @@ fn load_config() -> Result<Config> {
         rpc_url: env::var("SOROBAN_RPC_URL")
             .unwrap_or_else(|_| "https://soroban-testnet.stellar.org".into()),
         network: env::var("STELLAR_NETWORK").unwrap_or_else(|_| "testnet".into()),
+        network_passphrase: env::var("STELLAR_NETWORK_PASSPHRASE")
+            .unwrap_or_else(|_| "Test SDF Network ; September 2015".into()),
+        // Optional: without it the deploy endpoint reports 501 and merchants
+        // can still register a contract they deployed themselves.
+        deployer_secret: env::var("DEPLOYER_SECRET").ok().filter(|s| !s.is_empty()),
         tokens,
         poll_interval: Duration::from_secs(
             env::var("POLL_INTERVAL_SECS")
@@ -79,10 +87,36 @@ async fn main() -> Result<()> {
     store.migrate().await.context("running migrations")?;
     tracing::info!("migrations applied");
 
+    // The vault wasm is embedded at build time so a deployment never depends
+    // on a build step, a file path, or a toolchain being present at runtime.
+    const VAULT_WASM: &[u8] = include_bytes!("../../../contracts/vault/root_vault.wasm");
+
+    let deployer = match &config.deployer_secret {
+        Some(secret) => {
+            let deployer = Deployer::new(
+                &config.rpc_url,
+                &config.network_passphrase,
+                secret,
+                VAULT_WASM.to_vec(),
+            )
+            .context("building the vault deployer")?;
+
+            tracing::info!(fee_account = %deployer.fee_account(), "vault deployment enabled");
+            Some(Arc::new(deployer))
+        }
+        None => {
+            tracing::warn!(
+                "DEPLOYER_SECRET is unset - merchants must deploy their own vault contract"
+            );
+            None
+        }
+    };
+
     let state = AppState {
         store: store.clone(),
         keys: Keys::new(config.jwt_secret.as_bytes()),
         network: config.network.clone(),
+        deployer,
     };
 
     let store_for_dispatch = store.clone();
