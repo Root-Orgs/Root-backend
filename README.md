@@ -41,9 +41,9 @@ first one did — it is a local derivation, not a transaction.
 **Is:** deposit infrastructure. Issue addresses, detect payments on-chain,
 attribute them to customers, report balances, notify your backend.
 
-**Is not:** a wallet. There is no payout API, no per-customer debit, and no
-double-entry ledger. See [Known gaps](#known-gaps) — they are listed plainly
-rather than implied away.
+**Is not:** a wallet. Withdrawals are signed by the merchant, not by Root,
+and there is no per-customer debit or double-entry ledger. See
+[Known gaps](#known-gaps) — they are listed plainly rather than implied away.
 
 **Custody:** funds pool in one contract that *you* control. Root deploys the
 contract and pays the fee, but your address is its admin and Root cannot move
@@ -156,6 +156,7 @@ curl -X POST $ROOT/v1/vaults/$VAULT/customers \
 |---|---|
 | `GET /v1/vaults/{id}/balances?asset=native` | Per-customer totals and the vault total. |
 | `GET /v1/vaults/{id}/deposits?limit=50` | Deposit feed with tx hashes. |
+| `GET /v1/vaults/{id}/withdrawals?limit=50` | Withdrawals, read from the chain rather than reported. |
 | `GET /v1/vaults/{id}/reconciliation?asset=native` | Credited total vs the contract's real on-chain balance, and the drift between them. |
 
 Amounts are **JSON strings**, not numbers. Stellar amounts are `i128` with 7
@@ -321,14 +322,17 @@ database and no network.
 
 Honest list of what a production deployment still needs.
 
-**Payouts.** There is no withdrawal API. Money leaves by the admin invoking
-`withdraw` on the contract directly, and **Root's ledger does not decrement**
-when they do. `GET /reconciliation` makes that visible rather than silent — it
-reads the contract's real balance and reports the drift — but closing the gap
-needs a payout path that debits as it pays.
+**Server-initiated payouts.** Root cannot send money and deliberately holds no
+key that could. Withdrawals are signed by the merchant's own wallet in the
+dashboard, or by invoking `withdraw` on the contract with any tooling. A
+platform that wants to pay out programmatically would need its own signer; Root
+will record the result either way, because the worker reads it from the chain.
 
-**Ledger integrity.** Balances are `SUM(deposits)` with no debit side: no
-holds, no internal transfers, no double-entry.
+**Ledger integrity.** Deposits and withdrawals are both recorded, so a vault's
+balance follows the chain in each direction. What is still missing is the
+customer-level debit side: a withdrawal draws on the pool, so per-customer
+figures remain *received* rather than a spendable balance. No holds, no
+internal transfers, no double-entry.
 
 **Operations.** No rate limiting, no per-vault asset configuration, no admin
 key custody story (HSM/multisig), no compliance hooks.
