@@ -13,7 +13,9 @@ pub mod dispatch;
 
 use std::time::Duration;
 
-use root_ingest::{ClientError, PollError, Poller, SorobanRpc, VaultAddress, VaultScanner};
+use root_ingest::{
+    ClientError, PollError, Poller, SorobanRpc, VaultAddress, VaultScanner,
+};
 use root_store::{RecordOutcome, Store, StoreError, Vault};
 use uuid::Uuid;
 
@@ -34,6 +36,8 @@ pub enum WorkerError {
 pub struct VaultSync {
     pub vault_id: Uuid,
     pub recorded: RecordOutcome,
+    /// Withdrawals seen leaving the vault in this pass.
+    pub debited: RecordOutcome,
     pub pages: usize,
     /// `Some(ledger)` when fully caught up, `None` when more pages remain.
     pub caught_up_to: Option<u32>,
@@ -133,6 +137,7 @@ impl Worker {
                 return Ok(VaultSync {
                     vault_id: vault.id,
                     recorded: RecordOutcome::default(),
+                    debited: RecordOutcome::default(),
                     pages: 0,
                     caught_up_to: None,
                     stalled: Some(err.to_string()),
@@ -141,8 +146,9 @@ impl Worker {
             Err(other) => return Err(other.into()),
         };
 
-        // Credits first...
+        // Credits and debits first...
         let recorded = self.store.record_credits(vault.id, &outcome.credits).await?;
+        let debited = self.store.record_debits(vault.id, &outcome.debits).await?;
 
         // ...cursor second. A crash between these replays; it never skips.
         if let Some(cursor) = poller.cursor() {
@@ -159,6 +165,14 @@ impl Worker {
             }
         }
 
+        if debited.inserted > 0 {
+            tracing::info!(
+                vault_id = %vault.id,
+                withdrawals = debited.inserted,
+                "recorded withdrawals"
+            );
+        }
+
         if recorded.inserted > 0 {
             tracing::info!(
                 vault_id = %vault.id,
@@ -172,6 +186,7 @@ impl Worker {
         Ok(VaultSync {
             vault_id: vault.id,
             recorded,
+            debited,
             pages: outcome.pages,
             caught_up_to: outcome.caught_up_to,
             stalled: None,

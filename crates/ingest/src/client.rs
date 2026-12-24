@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::{
     rpc::{EventPage, PollError, Poller, Progress},
-    Credit, TransferEvent, VaultScanner,
+    Credit, Debit, Movement, TransferEvent, VaultScanner,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -92,12 +92,18 @@ impl SorobanRpc {
         max_pages: usize,
     ) -> Result<DrainOutcome, ClientError> {
         let mut credits = Vec::new();
+        let mut debits = Vec::new();
         let mut pages = 0;
 
         loop {
             let page = self.fetch_page(poller).await?;
             let transfers = TransferEvent::parse_batch(&page.events)?;
-            credits.extend(scanner.scan(transfers.iter()));
+            for movement in scanner.scan_movements(transfers.iter()) {
+                match movement {
+                    Movement::In(credit) => credits.push(credit),
+                    Movement::Out(debit) => debits.push(debit),
+                }
+            }
 
             pages += 1;
             let progress = poller.advance(&page)?;
@@ -106,6 +112,7 @@ impl SorobanRpc {
                 Progress::CaughtUp { latest_ledger } => {
                     return Ok(DrainOutcome {
                         credits,
+                        debits,
                         pages,
                         caught_up_to: Some(latest_ledger),
                     })
@@ -113,6 +120,7 @@ impl SorobanRpc {
                 Progress::MorePending if pages >= max_pages => {
                     return Ok(DrainOutcome {
                         credits,
+                        debits,
                         pages,
                         caught_up_to: None,
                     })
@@ -126,6 +134,8 @@ impl SorobanRpc {
 #[derive(Clone, Debug)]
 pub struct DrainOutcome {
     pub credits: Vec<Credit>,
+    /// Withdrawals seen in the same pass.
+    pub debits: Vec<Debit>,
     pub pages: usize,
     /// `Some(ledger)` once fully caught up; `None` means more pages remain.
     pub caught_up_to: Option<u32>,

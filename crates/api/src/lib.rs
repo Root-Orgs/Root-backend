@@ -84,6 +84,7 @@ pub fn router(state: AppState, cors: CorsLayer) -> Router {
         // reporting
         .route("/v1/vaults/{vault_id}/balances", get(routes::balances))
         .route("/v1/vaults/{vault_id}/deposits", get(routes::deposits))
+        .route("/v1/vaults/{vault_id}/withdrawals", get(routes::withdrawals))
         .route(
             "/v1/vaults/{vault_id}/reconciliation",
             get(routes::reconciliation),

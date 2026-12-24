@@ -9,7 +9,7 @@
 //! cross the boundary as text. That is exact, unlike a float round-trip.
 
 use chrono::{DateTime, Utc};
-use root_ingest::Credit;
+use root_ingest::{Credit, Debit};
 use root_mux::VaultAddress;
 use sqlx::{postgres::PgPoolOptions, PgPool, Row};
 use uuid::Uuid;
@@ -18,7 +18,7 @@ pub mod api_keys;
 pub mod models;
 pub mod webhooks;
 
-pub use models::{Customer, Deposit, Merchant, Vault};
+pub use models::{Customer, Deposit, Merchant, Vault, Withdrawal};
 pub use api_keys::{ApiKey, ResolvedKey, Scope};
 pub use webhooks::{DueDelivery, Webhook};
 
@@ -385,6 +385,91 @@ impl Store {
 
         tx.commit().await?;
         Ok(outcome)
+    }
+
+    /// Persist withdrawals seen on-chain.
+    ///
+    /// Same unique-cursor idempotency as deposits: a replayed range must not
+    /// debit the vault twice.
+    pub async fn record_debits(&self, vault_id: Uuid, debits: &[Debit]) -> Result<RecordOutcome> {
+        let mut outcome = RecordOutcome::default();
+        if debits.is_empty() {
+            return Ok(outcome);
+        }
+
+        let mut tx = self.pool.begin().await?;
+
+        for debit in debits {
+            let closed_at: DateTime<Utc> =
+                debit.closed_at.parse().unwrap_or_else(|_| Utc::now());
+
+            let inserted = sqlx::query(
+                "insert into withdrawals (
+                     vault_id, event_cursor, tx_hash, ledger, closed_at,
+                     token, asset, amount, to_address
+                 )
+                 values ($1, $2, $3, $4, $5, $6, $7, $8::text::numeric, $9)
+                 on conflict (event_cursor) do nothing
+                 returning id",
+            )
+            .bind(vault_id)
+            .bind(&debit.cursor)
+            .bind(&debit.tx_hash)
+            .bind(debit.ledger as i32)
+            .bind(closed_at)
+            .bind(&debit.token)
+            .bind(&debit.asset)
+            .bind(debit.amount.to_string())
+            .bind(&debit.to)
+            .fetch_optional(&mut *tx)
+            .await?;
+
+            if inserted.is_some() {
+                outcome.inserted += 1;
+            } else {
+                outcome.duplicates += 1;
+            }
+        }
+
+        tx.commit().await?;
+        Ok(outcome)
+    }
+
+    /// Total withdrawn from a vault for one asset.
+    pub async fn vault_withdrawn(&self, vault_id: Uuid, asset: &str) -> Result<i128> {
+        let row = sqlx::query(
+            "select coalesce(sum(amount), 0)::text as total
+             from withdrawals where vault_id = $1 and asset = $2",
+        )
+        .bind(vault_id)
+        .bind(asset)
+        .fetch_one(&self.pool)
+        .await?;
+
+        models::parse_i128(row.try_get("total")?, "total")
+    }
+
+    /// Deposits minus withdrawals — what the vault should actually hold.
+    pub async fn vault_balance(&self, vault_id: Uuid, asset: &str) -> Result<i128> {
+        Ok(self.vault_total(vault_id, asset).await?
+            - self.vault_withdrawn(vault_id, asset).await?)
+    }
+
+    /// Withdrawal history, most recent first.
+    pub async fn withdrawals(&self, vault_id: Uuid, limit: i64) -> Result<Vec<Withdrawal>> {
+        let rows = sqlx::query(
+            "select id, vault_id, event_cursor, tx_hash, ledger, closed_at,
+                    token, asset, amount::text as amount, to_address
+             from withdrawals where vault_id = $1
+             order by ledger desc, event_cursor desc
+             limit $2",
+        )
+        .bind(vault_id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(Withdrawal::from_row).collect()
     }
 
     pub async fn deposits(&self, vault_id: Uuid, limit: i64) -> Result<Vec<Deposit>> {

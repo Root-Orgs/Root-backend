@@ -126,6 +126,38 @@ impl Deposit {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Withdrawal {
+    pub id: Uuid,
+    pub vault_id: Uuid,
+    pub event_cursor: String,
+    pub tx_hash: String,
+    pub ledger: i32,
+    pub closed_at: DateTime<Utc>,
+    pub token: String,
+    pub asset: String,
+    #[serde(with = "i128_as_string")]
+    pub amount: i128,
+    pub to_address: String,
+}
+
+impl Withdrawal {
+    pub(crate) fn from_row(row: &PgRow) -> Result<Self> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            vault_id: row.try_get("vault_id")?,
+            event_cursor: row.try_get("event_cursor")?,
+            tx_hash: row.try_get("tx_hash")?,
+            ledger: row.try_get("ledger")?,
+            closed_at: row.try_get("closed_at")?,
+            token: row.try_get("token")?,
+            asset: row.try_get("asset")?,
+            amount: parse_i128(row.try_get("amount")?, "amount")?,
+            to_address: row.try_get("to_address")?,
+        })
+    }
+}
+
 /// `i128` round-trips as a decimal string.
 ///
 /// A JSON number loses precision above 2^53, which for 7-decimal Stellar

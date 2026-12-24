@@ -310,10 +310,15 @@ pub async fn balances(
 
     let rows = state.store.customer_balances(vault_id, asset).await?;
     let total = state.store.vault_total(vault_id, asset).await?;
+    let withdrawn = state.store.vault_withdrawn(vault_id, asset).await?;
 
     Ok(Json(json!({
         "asset": asset,
+        // Deposits received. Per-customer figures sum to this.
         "vault_total": total.to_string(),
+        "withdrawn": withdrawn.to_string(),
+        // What the vault should hold now.
+        "vault_balance": (total - withdrawn).to_string(),
         "customers": rows
             .into_iter()
             .map(|(customer_id, mux_id, balance)| BalanceRow {
@@ -407,6 +412,18 @@ pub async fn list_webhooks(
     })))
 }
 
+pub async fn withdrawals(
+    State(state): State<AppState>,
+    merchant: Merchant,
+    Path(vault_id): Path<Uuid>,
+    Query(q): Query<LimitQuery>,
+) -> ApiResult<Json<Vec<root_store::Withdrawal>>> {
+    owned_vault(&state, vault_id, &merchant).await?;
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+
+    Ok(Json(state.store.withdrawals(vault_id, limit).await?))
+}
+
 // ---- reconciliation -----------------------------------------------------
 
 /// Compare what Root credited against what the chain actually holds.
@@ -436,6 +453,8 @@ pub async fn reconciliation(
     };
 
     let credited = state.store.vault_total(vault_id, asset).await?;
+    let withdrawn = state.store.vault_withdrawn(vault_id, asset).await?;
+    let expected = credited - withdrawn;
 
     let on_chain = state
         .chain
@@ -446,7 +465,7 @@ pub async fn reconciliation(
             ApiError::Upstream("could not read the on-chain balance".into())
         })?;
 
-    let drift = on_chain - credited;
+    let drift = on_chain - expected;
 
     Ok(Json(json!({
         "asset": asset,
@@ -454,17 +473,20 @@ pub async fn reconciliation(
         "contract_address": vault.contract_address,
         // Strings throughout: i128 does not survive a JSON number.
         "credited": credited.to_string(),
+        "withdrawn": withdrawn.to_string(),
+        "expected": expected.to_string(),
         "on_chain": on_chain.to_string(),
         "drift": drift.to_string(),
         "in_sync": drift == 0,
         // Spelled out, because the sign alone is easy to misread.
         "explanation": match drift.signum() {
-            0 => "Credited balances match the chain exactly.",
-            1 => "The chain holds more than Root credited. Deposits are still \
-                  being ingested, or funds arrived outside a customer address.",
-            _ => "Root credited more than the chain holds. Funds have been \
-                  withdrawn from the contract directly; Root's ledger does not \
-                  decrement on withdrawal.",
+            0 => "Root's ledger matches the chain exactly.",
+            1 => "The chain holds more than Root has recorded. Deposits are \
+                  still being ingested, or funds arrived outside a customer \
+                  address.",
+            _ => "Root has recorded more than the chain holds. A withdrawal \
+                  is probably still being ingested; if this persists, funds \
+                  left in a way the worker never saw.",
         },
     })))
 }

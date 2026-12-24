@@ -6,7 +6,7 @@
 //! ledgers. Nothing here is hand-written, so the fixtures cannot drift away
 //! from what the network actually emits.
 
-use root_ingest::{Credit, TransferEvent, VaultScanner, VaultAddress};
+use root_ingest::{Credit, Movement, TransferEvent, VaultAddress, VaultScanner};
 use serde_json::Value;
 
 /// The vault these fixtures were paid into.
@@ -115,6 +115,33 @@ fn token_allowlist_rejects_unknown_assets() {
     // deposit address must not produce a credit.
     let locked_down = scanner().accepting(["CSOMEOTHERTOKEN".to_owned()]);
     assert!(locked_down.scan(events.iter()).is_empty());
+}
+
+#[test]
+fn a_vaults_own_withdrawal_is_recorded_as_a_debit() {
+    // The worker sees withdrawals in the same stream. Classifying them as
+    // outgoing is what lets Root's ledger follow the chain down as well as
+    // up; discarding them leaves the balance permanently overstated.
+    let mut event = parsed().into_iter().find(|e| e.to_muxed_id.is_some()).unwrap();
+    event.from = VAULT.to_owned();
+    event.to = "GDOEJM2XBNEHHT4MYKTVNUVWXMS2NFBSPB2AVIE5LOF4CHNLG2WGOUNG".to_owned();
+
+    match scanner().classify(&event) {
+        Some(Movement::Out(debit)) => {
+            assert_eq!(debit.amount, 25_000_000);
+            assert_eq!(debit.to, "GDOEJM2XBNEHHT4MYKTVNUVWXMS2NFBSPB2AVIE5LOF4CHNLG2WGOUNG");
+        }
+        other => panic!("expected an outgoing movement, got {other:?}"),
+    }
+}
+
+#[test]
+fn incoming_transfers_still_classify_as_credits() {
+    let events = parsed();
+    let movements = scanner().scan_movements(events.iter());
+
+    assert_eq!(movements.len(), 3);
+    assert!(movements.iter().all(|m| matches!(m, Movement::In(_))));
 }
 
 #[test]

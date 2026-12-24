@@ -36,6 +36,32 @@ pub struct Credit {
     pub cursor: String,
 }
 
+/// Money leaving a vault.
+///
+/// The worker already sees these — an admin withdrawal appears in the same
+/// event stream with the vault as `from`. Recording them rather than
+/// discarding them is what keeps Root's ledger agreeing with the chain, and
+/// it needs nobody to report the withdrawal: the chain is the source.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Debit {
+    pub amount: i128,
+    pub token: String,
+    pub asset: String,
+    /// Where the funds went.
+    pub to: String,
+    pub tx_hash: String,
+    pub ledger: u32,
+    pub closed_at: String,
+    pub cursor: String,
+}
+
+/// A transfer that touched a watched vault, in either direction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Movement {
+    In(Credit),
+    Out(Debit),
+}
+
 /// Matches a stream of transfer events against one merchant's vault.
 #[derive(Clone, Debug)]
 pub struct VaultScanner {
@@ -70,13 +96,35 @@ impl VaultScanner {
         self.accepted_tokens.is_empty() || self.accepted_tokens.iter().any(|t| t == token)
     }
 
-    /// Credit for a single transfer, or `None` if it is not for this vault.
+    /// Classify a transfer as money into or out of this vault.
+    pub fn classify(&self, event: &TransferEvent) -> Option<Movement> {
+        if !self.accepts(&event.token) || event.amount <= 0 {
+            return None;
+        }
+
+        // Outgoing: the vault is the sender. Never a credit — treating it as
+        // one would inflate the balance the withdrawal just reduced.
+        if event.from == self.vault.to_strkey() {
+            return Some(Movement::Out(Debit {
+                amount: event.amount,
+                token: event.token.clone(),
+                asset: event.asset.clone(),
+                to: event.to.clone(),
+                tx_hash: event.tx_hash.clone(),
+                ledger: event.ledger,
+                closed_at: event.closed_at.clone(),
+                cursor: event.cursor.clone(),
+            }));
+        }
+
+        self.credit(event).map(Movement::In)
+    }
+
+    /// Credit for a single incoming transfer, or `None` if it is not one.
     pub fn credit(&self, event: &TransferEvent) -> Option<Credit> {
         if !self.accepts(&event.token) {
             return None;
         }
-        // A vault never pays itself; outgoing withdrawals have the vault as
-        // `from` and must not be credited back in.
         if event.from == self.vault.to_strkey() {
             return None;
         }
@@ -108,5 +156,13 @@ impl VaultScanner {
         events: impl IntoIterator<Item = &'a TransferEvent>,
     ) -> Vec<Credit> {
         events.into_iter().filter_map(|e| self.credit(e)).collect()
+    }
+
+    /// Both directions for a batch, in event order.
+    pub fn scan_movements<'a>(
+        &self,
+        events: impl IntoIterator<Item = &'a TransferEvent>,
+    ) -> Vec<Movement> {
+        events.into_iter().filter_map(|e| self.classify(e)).collect()
     }
 }
