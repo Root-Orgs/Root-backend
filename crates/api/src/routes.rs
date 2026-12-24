@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
-    auth::{hash_password, verify_password, Merchant, MIN_PASSWORD_LEN},
+    auth::{hash_password, verify_password, Credential, Merchant, MIN_PASSWORD_LEN},
     error::{ApiError, ApiResult},
     AppState,
 };
@@ -235,7 +235,21 @@ pub async fn list_vaults(
     State(state): State<AppState>,
     merchant: Merchant,
 ) -> ApiResult<Json<Vec<Vault>>> {
-    Ok(Json(state.store.vaults_for_merchant(merchant.id()).await?))
+    let mut vaults = state.store.vaults_for_merchant(merchant.id()).await?;
+
+    // A key pinned to one vault must not enumerate the others. It cannot use
+    // them — every route rejects it — but listing them still hands over their
+    // ids and contract addresses, which is not what "scoped to a single
+    // vault" promises.
+    if let Credential::ApiKey {
+        vault_id: Some(allowed),
+        ..
+    } = merchant.1
+    {
+        vaults.retain(|v| v.id == allowed);
+    }
+
+    Ok(Json(vaults))
 }
 
 pub async fn get_vault(
@@ -520,7 +534,7 @@ pub async fn create_api_key(
 ) -> ApiResult<(StatusCode, Json<ApiKeyCreated>)> {
     // Deliberately dashboard-only: letting an API key mint more API keys
     // turns one leaked credential into permanent, self-renewing access.
-    if merchant.1 != crate::auth::Credential::Dashboard {
+    if merchant.1 != Credential::Dashboard {
         return Err(ApiError::Forbidden(
             "API keys can only be created from the dashboard".into(),
         ));
@@ -565,7 +579,7 @@ pub async fn revoke_api_key(
 ) -> ApiResult<StatusCode> {
     // A compromised key must not be able to revoke the others and lock the
     // real owner out while it keeps working.
-    if merchant.1 != crate::auth::Credential::Dashboard {
+    if merchant.1 != Credential::Dashboard {
         return Err(ApiError::Forbidden(
             "API keys can only be revoked from the dashboard".into(),
         ));

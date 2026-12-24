@@ -197,6 +197,37 @@ async fn a_key_can_be_pinned_to_one_vault() {
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
+async fn a_merchant_can_own_several_vaults_and_pin_a_key_to_one() {
+    // The API filters the vault list by this pin. Without it a key scoped to
+    // one vault could still enumerate the others' ids and contract
+    // addresses, which is not what "scoped to a single vault" promises.
+    let store = store().await;
+    let merchant_id = merchant(&store).await;
+
+    let first = store
+        .create_vault(merchant_id, &vault_address(), "testnet", Some("one"), 1)
+        .await
+        .unwrap();
+    let second = store
+        .create_vault(merchant_id, &vault_address(), "testnet", Some("two"), 1)
+        .await
+        .unwrap();
+
+    assert_eq!(store.vaults_for_merchant(merchant_id).await.unwrap().len(), 2);
+
+    let secret = generate_key(false);
+    store
+        .create_api_key(merchant_id, &secret, None, Some(first.id), Scope::Read)
+        .await
+        .unwrap();
+
+    let resolved = store.resolve_api_key(&secret).await.unwrap().unwrap();
+    assert_eq!(resolved.vault_id, Some(first.id));
+    assert_ne!(resolved.vault_id, Some(second.id));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
 async fn deleting_a_merchant_takes_their_keys_with_it() {
     let store = store().await;
     let merchant_id = merchant(&store).await;
